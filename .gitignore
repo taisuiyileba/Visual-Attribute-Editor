@@ -1,0 +1,11 @@
+.gradle/
+build/
+run/
+run-client/
+run-server/
+run-data/
+.idea/
+*.iml
+out/
+logs/
+crash-reports/

@@ -1,0 +1,8 @@
+{
+  "key.categories.vae": "Visual Attribute Editor (VAE)",
+  "key.vae.open_editor": "Open Attribute Editor (Quick Edit Held Item)",
+  "key.vae.hover_edit": "Hover-Edit Item (Inventory / Container / JEI)",
+  "screen.vae.title": "Visual Attribute Editor",
+  "command.vae.reloaded": "Reloaded Visual Attribute Editor rules.",
+  "command.vae.no_permission": "Permission denied. Operator (OP) permission required."
+}
