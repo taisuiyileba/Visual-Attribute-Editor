@@ -49,6 +49,7 @@ public class SpellPickerModal extends ScaledVaeScreen {
 
     private int winX, winY, winW, winH;
     private int listX, listY, listW, listH;
+    private int searchBoxX, searchBoxY, searchBoxW;
     private int doneBtnX, doneBtnY, doneBtnW;
     private int lvMinusX, lvPlusX, lvMaxX, lvMaxW, lvBarY;
     private final List<TabHit> tabHits = new ArrayList<>();
@@ -73,16 +74,21 @@ public class SpellPickerModal extends ScaledVaeScreen {
         allSpells = IronsSpellbooksBridge.getAllSpells();
         buildSchoolTabs();
 
-        int lvAreaW = 148;
+        int lvAreaW = 112;
+        searchBoxX = winX + 10;
+        searchBoxY = winY + 28;
+        searchBoxW = Math.max(120, winW - 26 - lvAreaW);
         String prevQuery = searchBox != null ? searchBox.getValue() : "";
-        searchBox = new VaeEditBox(winX + 10, winY + 35, Math.max(120, winW - 26 - lvAreaW), 17, Component.literal("搜索法术"));
-        searchBox.setHint(Component.literal("输入法术名、拼音首字母或学派（如 火球 / hq / 瞬移）")
+        VaeEditBox box = new VaeEditBox(searchBoxX + 16, searchBoxY + 1, Math.max(40, searchBoxW - 34), 16, Component.literal("搜索法术"));
+        box.setFrameVisible(false);
+        box.setHint(Component.literal("搜索法术…")
                 .withStyle(s -> s.withColor(VaeTheme.TEXT_MUTED & 0xFFFFFF)));
-        searchBox.setValue(prevQuery);
-        searchBox.setResponder(s -> {
+        box.setValue(prevQuery);
+        box.setResponder(s -> {
             scrollOffset = 0;
             refreshFiltered();
         });
+        searchBox = box;
         addRenderableWidget(searchBox);
         setInitialFocus(searchBox);
         refreshFiltered();
@@ -119,57 +125,72 @@ public class SpellPickerModal extends ScaledVaeScreen {
     protected void renderScaled(GuiGraphics gg, int mouseX, int mouseY, float partialTick) {
         VaeDrawHelper.drawBox(gg, winX, winY, winW, winH, VaeTheme.BG_WINDOW, VaeTheme.BORDER_DEFAULT);
         gg.fill(winX + 1, winY + 1, winX + winW - 1, winY + 22, VaeTheme.BG_HEADER);
-        VaeDrawHelper.drawWindowHeader(gg, winX, winY, winW,
-                multiSelect ? "绑定铁魔法法术（支持连续多选）" : "选择铁魔法法术", VaeIcon.ADD);
+        String headerTitle = multiSelect ? "绑定法术" : "选择法术";
+        VaeDrawHelper.drawWindowHeader(gg, winX, winY, winW, headerTitle, VaeIcon.SPARKLE);
+        int cntX = winX + 28 + (int) Math.ceil(VaeDrawHelper.textWidth(headerTitle) * 1.25f) + 6;
+        VaeDrawHelper.drawBadge(gg, cntX, winY + 5, String.valueOf(allSpells.size()), VaeTheme.ACCENT_PURPLE);
 
-        String doneLbl = multiSelect
-                ? (addedInSession.isEmpty() ? "完成" : "完成 (+" + addedInSession.size() + ")")
-                : "关闭";
-        doneBtnW = Math.max(44, VaeDrawHelper.textWidth(doneLbl) + 14);
+        boolean hasAdded = multiSelect && !addedInSession.isEmpty();
+        String doneLbl = hasAdded ? "完成 (+" + addedInSession.size() + ")" : "";
+        doneBtnW = hasAdded ? Math.max(64, VaeDrawHelper.textWidth(doneLbl) + 26) : 20;
         doneBtnX = winX + winW - doneBtnW - 6;
         doneBtnY = winY + 4;
-        boolean hasAdded = multiSelect && !addedInSession.isEmpty();
-        VaeDrawHelper.drawButtonBox(gg, doneBtnX, doneBtnY, doneBtnW, 15, doneLbl,
-                hasAdded ? VaeTheme.ACCENT_BLUE : VaeTheme.BG_CONTROL,
-                hasAdded ? VaeTheme.BORDER_ACCENT : VaeTheme.BORDER_SUBTLE,
-                hasAdded ? VaeTheme.TEXT_DARK : VaeTheme.TEXT_SECONDARY,
-                VaeDrawHelper.hit(mouseX, mouseY, doneBtnX, doneBtnY, doneBtnW, 15));
+        boolean doneHov = VaeDrawHelper.hit(mouseX, mouseY, doneBtnX, doneBtnY, doneBtnW, 15);
+        if (hasAdded) {
+            VaeDrawHelper.drawIconLabelButton(gg, doneBtnX, doneBtnY, doneBtnW, 15, VaeIcon.CHECK, doneLbl,
+                    VaeTheme.ACCENT_BLUE, VaeTheme.BORDER_ACCENT, VaeTheme.TEXT_DARK, doneHov);
+        } else {
+            VaeDrawHelper.drawIconButton(gg, doneBtnX, doneBtnY, doneBtnW, 15, VaeIcon.CLOSE, 10,
+                    VaeTheme.BG_CONTROL, VaeTheme.BORDER_SUBTLE, VaeTheme.TEXT_SECONDARY, doneHov);
+        }
 
-        VaeDrawHelper.drawText(gg, "已自动扫描铁魔法及所有附属模组的 " + allSpells.size() + " 个可用法术",
-                winX + 10, winY + 25, VaeTheme.TEXT_MUTED);
-
+        VaeDrawHelper.drawBox(gg, searchBoxX, searchBoxY, searchBoxW, 18, VaeTheme.BG_INPUT,
+                searchBox.isFocused() ? VaeTheme.BORDER_ACCENT : VaeTheme.BORDER_DEFAULT);
+        VaeIcon.SEARCH.draw(gg, searchBoxX + 5, searchBoxY + 4, 10, VaeTheme.TEXT_MUTED);
         renderWidgetsScaled(gg, mouseX, mouseY, partialTick);
+        List<String> hoveredTooltip = null;
+        if (doneHov && !hasAdded) hoveredTooltip = List.of("关闭 (Esc)");
+        if (!searchBox.getValue().isEmpty()) {
+            int clrX = searchBoxX + searchBoxW - 18;
+            boolean clrHov = VaeDrawHelper.hit(mouseX, mouseY, clrX, searchBoxY + 1, 16, 16);
+            VaeIcon.CLOSE.draw(gg, clrX + 3, searchBoxY + 4, 10, clrHov ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_MUTED);
+            if (clrHov) hoveredTooltip = List.of("清空搜索");
+        }
 
         // Initial level selector on right of search bar
-        lvBarY = winY + 35;
+        lvBarY = winY + 28;
         int lvRight = winX + winW - 10;
-        lvMaxW = 46;
+        lvMaxW = 22;
         lvMaxX = lvRight - lvMaxW;
         lvPlusX = lvMaxX - 18;
         int lvValX = lvPlusX - 24;
         lvMinusX = lvValX - 18;
-        VaeDrawHelper.drawText(gg, "等级", lvMinusX - 24, lvBarY + 4, VaeTheme.TEXT_MUTED);
-        VaeDrawHelper.drawButtonBox(gg, lvMinusX, lvBarY, 16, 17, "−",
+        VaeDrawHelper.drawText(gg, "Lv", lvMinusX - 15, lvBarY + 5, VaeTheme.TEXT_MUTED);
+        VaeDrawHelper.drawIconButton(gg, lvMinusX, lvBarY, 16, 18, VaeIcon.MINUS, 9,
                 VaeTheme.BG_CONTROL, VaeTheme.BORDER_SUBTLE,
                 useSpellMaxLevel ? VaeTheme.TEXT_DISABLED : VaeTheme.TEXT_PRIMARY,
-                !useSpellMaxLevel && VaeDrawHelper.hit(mouseX, mouseY, lvMinusX, lvBarY, 16, 17));
-        VaeDrawHelper.drawBox(gg, lvValX, lvBarY, 22, 17, VaeTheme.BG_INPUT, VaeTheme.BORDER_SUBTLE);
-        String lvTxt = useSpellMaxLevel ? "满" : String.valueOf(initialLevel);
-        VaeDrawHelper.drawText(gg, lvTxt, lvValX + (22 - VaeDrawHelper.textWidth(lvTxt)) / 2f, lvBarY + 4,
+                !useSpellMaxLevel && VaeDrawHelper.hit(mouseX, mouseY, lvMinusX, lvBarY, 16, 18));
+        VaeDrawHelper.drawBox(gg, lvValX, lvBarY, 22, 18, VaeTheme.BG_INPUT,
+                useSpellMaxLevel ? VaeTheme.ACCENT_GOLD : VaeTheme.BORDER_SUBTLE);
+        String lvTxt = useSpellMaxLevel ? "MAX" : String.valueOf(initialLevel);
+        VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(lvTxt, 20), lvValX + (22 - VaeDrawHelper.textWidth(VaeDrawHelper.trim(lvTxt, 20))) / 2f, lvBarY + 5,
                 useSpellMaxLevel ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_PRIMARY);
-        VaeDrawHelper.drawButtonBox(gg, lvPlusX, lvBarY, 16, 17, "+",
+        VaeDrawHelper.drawIconButton(gg, lvPlusX, lvBarY, 16, 18, VaeIcon.ADD, 9,
                 VaeTheme.BG_CONTROL, VaeTheme.BORDER_SUBTLE,
                 useSpellMaxLevel ? VaeTheme.TEXT_DISABLED : VaeTheme.TEXT_PRIMARY,
-                !useSpellMaxLevel && VaeDrawHelper.hit(mouseX, mouseY, lvPlusX, lvBarY, 16, 17));
-        VaeDrawHelper.drawButtonBox(gg, lvMaxX, lvBarY, lvMaxW, 17, "常规满级",
-                useSpellMaxLevel ? VaeTheme.BG_CARD_SELECTED : VaeTheme.BG_CONTROL,
-                useSpellMaxLevel ? VaeTheme.BORDER_ACCENT : VaeTheme.BORDER_SUBTLE,
-                useSpellMaxLevel ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY,
-                VaeDrawHelper.hit(mouseX, mouseY, lvMaxX, lvBarY, lvMaxW, 17));
+                !useSpellMaxLevel && VaeDrawHelper.hit(mouseX, mouseY, lvPlusX, lvBarY, 16, 18));
+        boolean maxHov = VaeDrawHelper.hit(mouseX, mouseY, lvMaxX, lvBarY, lvMaxW, 18);
+        VaeDrawHelper.drawIconButton(gg, lvMaxX, lvBarY, lvMaxW, 18, VaeIcon.CROWN, 11,
+                useSpellMaxLevel ? VaeTheme.BG_WARNING : VaeTheme.BG_CONTROL,
+                useSpellMaxLevel ? VaeTheme.ACCENT_GOLD : VaeTheme.BORDER_SUBTLE,
+                useSpellMaxLevel ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_SECONDARY, maxHov);
+        if (maxHov) {
+            hoveredTooltip = List.of("常规满级绑定：" + (useSpellMaxLevel ? "已开启" : "关闭") + "（按各法术满级绑定）");
+        }
 
         // Dynamic School Tabs
         tabHits.clear();
-        int curY = winY + 57;
+        int curY = winY + 51;
         int tx = winX + 10;
         int maxX = winX + winW - 10;
         for (SchoolTab st : schoolTabs) {
@@ -201,16 +222,11 @@ public class SpellPickerModal extends ScaledVaeScreen {
         int visibleRows = Math.max(1, (listH - 4) / rowH);
         scrollOffset = Math.max(0, Math.min(scrollOffset, Math.max(0, filtered.size() - visibleRows)));
 
-        List<String> hoveredTooltip = null;
-        if (VaeDrawHelper.hit(mouseX, mouseY, lvMaxX, lvBarY, lvMaxW, 17)) {
-            hoveredTooltip = List.of("开启后，点击任意法术将自动按该法术的常规满级绑定（如火球 Lv.10、瞬移 Lv.5）");
-        }
-
         enableScaledScissor(gg, listX + 2, listY + 2, listX + listW - 2, listY + listH - 2);
         if (filtered.isEmpty()) {
             scrollbar.reset();
             VaeDrawHelper.drawText(gg,
-                    allSpells.isEmpty() ? "未检测到可用铁魔法法术（请确认已安装铁魔法模组）" : "未找到匹配法术，可换个关键词或切换「全部」学派",
+                    allSpells.isEmpty() ? "未检测到铁魔法法术" : "无匹配法术",
                     listX + 10, listY + 12, VaeTheme.TEXT_MUTED);
         } else {
             int cardW = listW - VaeScrollbar.BAR_WIDTH - 9;
@@ -236,8 +252,8 @@ public class SpellPickerModal extends ScaledVaeScreen {
                     textX = listX + 28;
                 }
 
-                int btnW = 50;
-                int btnX = listX + 2 + cardW - btnW - 4;
+                int btnW = 24;
+                int btnX = listX + 2 + cardW - btnW - 5;
                 int textRight = btnX - 6;
 
                 String trimmedName = VaeDrawHelper.trim(sp.displayName(), Math.max(40, textRight - textX));
@@ -254,27 +270,34 @@ public class SpellPickerModal extends ScaledVaeScreen {
                 }
 
                 int targetLv = resolveBindLevel(sp);
-                String meta = "常规 Lv." + sp.minLevel() + "~" + sp.maxLevel()
-                        + " · 耗蓝 " + sp.baseManaCost()
-                        + (sp.cooldownTicks() > 0 ? " · 冷却 " + String.format(Locale.ROOT, "%.1f秒", sp.cooldownTicks() / 20.0) : "")
-                        + "  (绑定 Lv." + targetLv + ")";
-                VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(meta, Math.max(30, textRight - textX)),
-                        textX, ry + 17, VaeTheme.TEXT_MUTED);
+                int mxPos = textX;
+                String lvRange = "Lv." + sp.minLevel() + "~" + sp.maxLevel();
+                VaeDrawHelper.drawText(gg, lvRange, mxPos, ry + 17, VaeTheme.TEXT_MUTED);
+                mxPos += VaeDrawHelper.textWidth(lvRange) + 8;
+                if (mxPos + 28 <= textRight) {
+                    VaeIcon.BOLT.draw(gg, mxPos, ry + 17, 8, VaeTheme.ACCENT_CYAN);
+                    String manaStr = String.valueOf(sp.baseManaCost());
+                    VaeDrawHelper.drawText(gg, manaStr, mxPos + 10, ry + 17, VaeTheme.TEXT_MUTED);
+                    mxPos += 10 + VaeDrawHelper.textWidth(manaStr) + 8;
+                }
+                if (sp.cooldownTicks() > 0 && mxPos + 30 <= textRight) {
+                    VaeIcon.CLOCK.draw(gg, mxPos, ry + 17, 8, VaeTheme.TEXT_MUTED);
+                    String cdStr = String.format(Locale.ROOT, "%.1fs", sp.cooldownTicks() / 20.0);
+                    VaeDrawHelper.drawText(gg, cdStr, mxPos + 10, ry + 17, VaeTheme.TEXT_MUTED);
+                }
 
-                String btnTxt = addedNow ? "✓ 已绑定" : already ? "已拥有" : (multiSelect ? "+ 绑定" : "选择");
+                VaeIcon btnIcon = addedNow ? VaeIcon.CHECK : already ? VaeIcon.LINK : (multiSelect ? VaeIcon.ADD : VaeIcon.CHECK);
                 int btnBg = addedNow ? VaeTheme.BG_SUCCESS : already ? VaeTheme.BG_HEADER : VaeTheme.BG_CONTROL;
                 int btnBd = addedNow ? VaeTheme.ACCENT_GREEN : already ? VaeTheme.BORDER_SUBTLE : VaeTheme.BORDER_MAGIC;
-                int btnFg = addedNow ? VaeTheme.ACCENT_GREEN : already ? VaeTheme.TEXT_MUTED : VaeTheme.ACCENT_PURPLE;
-                VaeDrawHelper.drawButtonBox(gg, btnX, ry + 7, btnW, 15, btnTxt,
+                int btnFg = addedNow ? VaeTheme.ACCENT_GREEN : already ? VaeTheme.ACCENT_PURPLE : VaeTheme.ACCENT_PURPLE;
+                VaeDrawHelper.drawIconButton(gg, btnX, ry + 7, btnW, 16, btnIcon, 10,
                         btnBg, btnBd, btnFg, hov && !already && !addedNow);
 
                 if (hov) {
                     hoveredTooltip = List.of(
                             "§d" + sp.displayName() + " §8(" + sp.id() + ")",
-                            "§7学派: §f" + sp.schoolName() + "  §7施法: §f" + sp.castTypeLabel(),
-                            "§7常规等级: §eLv." + sp.minLevel() + " ~ Lv." + sp.maxLevel() + "  §7基础耗蓝: §b" + sp.baseManaCost(),
-                            already ? "§8此物品已绑定该法术（铁魔法同一容器内不重复绑定相同法术）"
-                                    : "§a点击即以 Lv." + targetLv + " 绑定"
+                            "§7" + sp.schoolName() + " · " + sp.castTypeLabel() + " · 耗蓝 " + sp.baseManaCost(),
+                            already ? "§d● 已绑定" : (addedNow ? "§a✓ 本次已绑定" : "§a点击绑定 Lv." + targetLv)
                     );
                 }
             }
@@ -298,19 +321,25 @@ public class SpellPickerModal extends ScaledVaeScreen {
     protected boolean mouseClickedScaled(double mouseX, double mouseY, int button) {
         if (button == 0) {
             if (scrollbar.mouseClicked(mouseX, mouseY, button, s -> scrollOffset = s)) return true;
+            if (!searchBox.getValue().isEmpty()
+                    && VaeDrawHelper.hit(mouseX, mouseY, searchBoxX + searchBoxW - 18, searchBoxY + 1, 16, 16)) {
+                searchBox.setValue("");
+                setFocused(searchBox);
+                return true;
+            }
             if (VaeDrawHelper.hit(mouseX, mouseY, doneBtnX, doneBtnY, doneBtnW, 15)) {
                 onClose();
                 return true;
             }
-            if (VaeDrawHelper.hit(mouseX, mouseY, lvMaxX, lvBarY, lvMaxW, 17)) {
+            if (VaeDrawHelper.hit(mouseX, mouseY, lvMaxX, lvBarY, lvMaxW, 18)) {
                 useSpellMaxLevel = !useSpellMaxLevel;
                 return true;
             }
-            if (!useSpellMaxLevel && VaeDrawHelper.hit(mouseX, mouseY, lvMinusX, lvBarY, 16, 17)) {
+            if (!useSpellMaxLevel && VaeDrawHelper.hit(mouseX, mouseY, lvMinusX, lvBarY, 16, 18)) {
                 initialLevel = Math.max(1, initialLevel - (hasShiftDown() ? 5 : 1));
                 return true;
             }
-            if (!useSpellMaxLevel && VaeDrawHelper.hit(mouseX, mouseY, lvPlusX, lvBarY, 16, 17)) {
+            if (!useSpellMaxLevel && VaeDrawHelper.hit(mouseX, mouseY, lvPlusX, lvBarY, 16, 18)) {
                 initialLevel = Math.min(50, initialLevel + (hasShiftDown() ? 5 : 1));
                 return true;
             }
@@ -347,7 +376,7 @@ public class SpellPickerModal extends ScaledVaeScreen {
         if (onSelect != null) onSelect.accept(sp, lv);
         if (multiSelect) {
             addedInSession.add(sp.id().toLowerCase(Locale.ROOT));
-            ClientRuleState.showToast("已绑定「" + sp.displayName() + " Lv." + lv + "」，可继续添加或点右上角完成");
+            ClientRuleState.showToast("+ " + sp.displayName() + " Lv." + lv);
         } else {
             minecraft.setScreen(parent);
         }

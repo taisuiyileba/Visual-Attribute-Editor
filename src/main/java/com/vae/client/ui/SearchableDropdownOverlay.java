@@ -154,7 +154,12 @@ final class SearchableDropdownOverlay {
         if (searchable && searchBox != null) {
             VaeDrawHelper.drawBox(gg, x + 5, y + 5, w - 10, 20, VaeTheme.BG_INPUT, VaeTheme.BORDER_DEFAULT);
             VaeIcon.SEARCH.draw(gg, x + 9, y + 10, 10, VaeTheme.TEXT_MUTED);
+            searchBox.setWidth(Math.max(20, w - (searchBox.getValue().isEmpty() ? 30 : 46)));
             searchBox.render(gg, mx, my, partialTick);
+            if (!searchBox.getValue().isEmpty()) {
+                boolean clrHov = VaeDrawHelper.hit(mx, my, x + w - 22, y + 7, 16, 16);
+                VaeIcon.CLOSE.draw(gg, x + w - 19, y + 10, 10, clrHov ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_MUTED);
+            }
         }
 
         int visibleCount = Math.max(1, listH / ROW_H);
@@ -162,7 +167,7 @@ final class SearchableDropdownOverlay {
 
         screen.enableScaledScissor(gg, listX, listY, listX + listW, listY + listH);
         if (visibleRows.isEmpty()) {
-            VaeDrawHelper.drawText(gg, "没有匹配的选项", listX + 6, listY + 6, VaeTheme.TEXT_MUTED);
+            VaeDrawHelper.drawText(gg, "无匹配项", listX + 6, listY + 6, VaeTheme.TEXT_MUTED);
         } else {
             int rowY = listY;
             int rowW = listW - (visibleRows.size() > visibleCount ? VaeScrollbar.BAR_WIDTH + 3 : 0);
@@ -173,9 +178,11 @@ final class SearchableDropdownOverlay {
                 boolean hov = inClip && VaeDrawHelper.hit(mx, my, listX, rowY, rowW, rh - 1);
                 if (row.toggleSecondary()) {
                     gg.fill(listX, rowY + rh - 2, listX + rowW, rowY + rh - 1, VaeTheme.BORDER_SUBTLE);
-                    String prefix = (secondaryExpanded || (searchBox != null && !searchBox.getValue().isBlank())) ? "▾ " : "▸ ";
-                    VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(prefix + secondaryLabel + " (" + secondaryOptions.size() + ")", rowW - 8),
-                            listX + 4, rowY + 5, hov ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_MUTED);
+                    boolean expanded = secondaryExpanded || (searchBox != null && !searchBox.getValue().isBlank());
+                    (expanded ? VaeIcon.CHEVRON_DOWN : VaeIcon.CHEVRON_RIGHT).draw(gg, listX + 4, rowY + 6, 8,
+                            hov ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_MUTED);
+                    VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(secondaryLabel + " (" + secondaryOptions.size() + ")", rowW - 18),
+                            listX + 15, rowY + 5, hov ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_MUTED);
                 } else if (row.option() != null) {
                     Option opt = row.option();
                     boolean sel = opt.id().equals(selectedId);
@@ -185,8 +192,9 @@ final class SearchableDropdownOverlay {
                                 sel ? VaeTheme.BORDER_ACCENT : VaeTheme.BORDER_HOVER);
                     }
                     gg.fill(listX + 2, rowY + 4, listX + 4, rowY + rh - 5, opt.accentColor());
+                    int checkW = sel ? 14 : 0;
                     int badgeW = opt.badge().isEmpty() ? 0 : VaeDrawHelper.textWidth(opt.badge()) + 8;
-                    int textMaxW = Math.max(30, rowW - 12 - badgeW);
+                    int textMaxW = Math.max(30, rowW - 12 - badgeW - checkW);
                     boolean hasSub = !opt.sublabel().isEmpty();
                     if (hasSub) {
                         VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(opt.label(), textMaxW),
@@ -198,7 +206,10 @@ final class SearchableDropdownOverlay {
                                 listX + 8, rowY + 6, sel ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY);
                     }
                     if (!opt.badge().isEmpty()) {
-                        VaeDrawHelper.drawText(gg, opt.badge(), listX + rowW - badgeW + 2, rowY + 6, VaeTheme.TEXT_MUTED);
+                        VaeDrawHelper.drawText(gg, opt.badge(), listX + rowW - badgeW - checkW + 2, rowY + 6, VaeTheme.TEXT_MUTED);
+                    }
+                    if (sel) {
+                        VaeIcon.CHECK.draw(gg, listX + rowW - 13, rowY + (rh - 9) / 2, 9, VaeTheme.BORDER_ACCENT_BRIGHT);
                     }
                 }
                 rowY += rh;
@@ -220,6 +231,11 @@ final class SearchableDropdownOverlay {
             return true;
         }
         if (searchable && searchBox != null && VaeDrawHelper.hit(mx, my, x + 5, y + 5, w - 10, 20)) {
+            if (button == 0 && !searchBox.getValue().isEmpty() && VaeDrawHelper.hit(mx, my, x + w - 22, y + 7, 16, 16)) {
+                searchBox.setValue("");
+                searchBox.setFocused(true);
+                return true;
+            }
             searchBox.setFocused(true);
             searchBox.mouseClicked(mx, my, button);
             return true;

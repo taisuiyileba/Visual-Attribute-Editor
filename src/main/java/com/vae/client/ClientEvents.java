@@ -138,10 +138,10 @@ public final class ClientEvents {
             boolean hasInstance = InstanceNbtEditor.hasInstanceSnapshot(stack);
             boolean hasGlobal = RuleEngine.getInstance().isItemModified(stack.getItem());
             if (hasInstance) {
-                event.getToolTip().add(Component.literal("✦ 属性编辑器 · 单件定制属性 (按 Alt+E 调整/还原)")
+                event.getToolTip().add(Component.literal("✦ VAE · 单件定制")
                         .withStyle(ChatFormatting.LIGHT_PURPLE));
             } else if (hasGlobal) {
-                event.getToolTip().add(Component.literal("✦ 属性编辑器 · 全局规则已生效 (按 Alt+E 调整)")
+                event.getToolTip().add(Component.literal("✦ VAE · 全局规则")
                         .withStyle(ChatFormatting.AQUA));
             }
         }

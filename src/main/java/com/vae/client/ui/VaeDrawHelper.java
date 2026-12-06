@@ -2,6 +2,7 @@ package com.vae.client.ui;
 
 import net.minecraft.client.gui.GuiGraphics;
 
+import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -134,6 +135,142 @@ public final class VaeDrawHelper {
         drawBox(gg, x, y, w, 12, bg, bd);
         drawText(gg, text, x + 4, y + 2, color);
         return w;
+    }
+
+    static int drawIconBadge(GuiGraphics gg, int x, int y, VaeIcon icon, int color) {
+        int w = 14;
+        int bg = (color & 0x00FFFFFF) | 0x26000000;
+        int bd = (color & 0x00FFFFFF) | 0x77000000;
+        drawBox(gg, x, y, w, 12, bg, bd);
+        icon.draw(gg, x + 3, y + 2, 8, color);
+        return w;
+    }
+
+    static int drawIconTextBadge(GuiGraphics gg, int x, int y, VaeIcon icon, String text, int color) {
+        int tw = text.isEmpty() ? 0 : textWidth(text) + 3;
+        int w = 14 + tw;
+        int bg = (color & 0x00FFFFFF) | 0x26000000;
+        int bd = (color & 0x00FFFFFF) | 0x77000000;
+        drawBox(gg, x, y, w, 12, bg, bd);
+        icon.draw(gg, x + 3, y + 2, 8, color);
+        if (!text.isEmpty()) {
+            drawText(gg, text, x + 13, y + 2, color);
+        }
+        return w;
+    }
+
+    static void drawIconButton(GuiGraphics gg, int x, int y, int w, int h, VaeIcon icon, int iconSize,
+                               int bgColor, int borderColor, int iconColor, boolean hovered) {
+        if (w <= 2 || h <= 2) return;
+        drawControl(gg, x, y, w, h, bgColor, borderColor, hovered);
+        int sz = Math.min(iconSize, Math.min(w - 4, h - 4));
+        if (sz > 0) {
+            icon.draw(gg, x + (w - sz) / 2, y + (h - sz) / 2, sz, iconColor);
+        }
+    }
+
+    static void drawIconLabelButton(GuiGraphics gg, int x, int y, int w, int h, @Nullable VaeIcon icon, String label,
+                                    int bgColor, int borderColor, int fgColor, boolean hovered) {
+        if (w <= 2 || h <= 2) return;
+        if (icon == null) {
+            drawButtonBox(gg, x, y, w, h, label, bgColor, borderColor, fgColor, hovered);
+            return;
+        }
+        drawControl(gg, x, y, w, h, bgColor, borderColor, hovered);
+        boolean solidBright = bgColor == VaeTheme.ACCENT_BLUE || bgColor == VaeTheme.ACCENT_GREEN
+                || bgColor == VaeTheme.ACCENT_RED || bgColor == VaeTheme.ACCENT_GOLD;
+        int fg = (fgColor == VaeTheme.TEXT_DARK && !solidBright) ? VaeTheme.TEXT_PRIMARY : fgColor;
+        int iconSize = Math.min(11, Math.max(8, h - 6));
+        String trimmed = label.isEmpty() ? "" : trim(label, Math.max(4, w - iconSize - 11));
+        int tw = trimmed.isEmpty() ? 0 : textWidth(trimmed);
+        int totalW = iconSize + (tw > 0 ? 4 + tw : 0);
+        int startX = x + Math.max(3, (w - totalW) / 2);
+        icon.draw(gg, startX, y + (h - iconSize) / 2, iconSize, fg);
+        if (tw > 0) {
+            drawText(gg, trimmed, startX + iconSize + 4, y + (h - 9) / 2f, fg);
+        }
+    }
+
+    static void drawDropdownButton(GuiGraphics gg, int x, int y, int w, int h, @Nullable VaeIcon leftIcon, String label,
+                                   int bgColor, int borderColor, int fgColor, boolean hovered) {
+        if (w <= 2 || h <= 2) return;
+        drawControl(gg, x, y, w, h, bgColor, borderColor, hovered);
+        int iconSize = Math.min(10, Math.max(8, h - 7));
+        int textX = x + 6;
+        if (leftIcon != null) {
+            leftIcon.draw(gg, x + 5, y + (h - iconSize) / 2, iconSize, fgColor);
+            textX = x + 5 + iconSize + 4;
+        }
+        int chevronSize = 8;
+        int chevronX = x + w - chevronSize - 4;
+        int maxLabelW = Math.max(4, chevronX - textX - 3);
+        drawText(gg, trim(label, maxLabelW), textX, y + (h - 9) / 2f, fgColor);
+        if (chevronX > textX) {
+            VaeIcon.CHEVRON_DOWN.draw(gg, chevronX, y + (h - chevronSize) / 2, chevronSize,
+                    hovered ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_MUTED);
+        }
+    }
+
+    static void drawStatusDot(GuiGraphics gg, int x, int y, int size, int color, boolean filled) {
+        if (size < 3) return;
+        if (filled) {
+            int halo = (color & 0x00FFFFFF) | 0x44000000;
+            gg.fill(x - 1, y, x + size + 1, y + size, halo);
+            gg.fill(x, y - 1, x + size, y + size + 1, halo);
+            gg.fill(x, y, x + size, y + size, color);
+        } else {
+            drawBox(gg, x, y, size, size, 0, color);
+        }
+    }
+
+    static void drawToggleSwitch(GuiGraphics gg, int x, int y, int w, int h, boolean on, int accentColor, boolean hovered) {
+        if (w < 16 || h < 10) return;
+        int trackBg = on ? ((accentColor & 0x00FFFFFF) | 0x55000000) : VaeTheme.BG_INPUT;
+        int trackBd = on ? (hovered ? brighten(accentColor, 28) : accentColor)
+                : (hovered ? VaeTheme.BORDER_HOVER : VaeTheme.BORDER_DEFAULT);
+        drawBox(gg, x, y, w, h, trackBg, trackBd);
+        int thumbH = Math.max(6, h - 4);
+        int thumbW = Math.max(6, thumbH);
+        int thumbY = y + (h - thumbH) / 2;
+        int thumbX = on ? (x + w - thumbW - 2) : (x + 2);
+        int thumbFill = on ? accentColor : (hovered ? VaeTheme.TEXT_SECONDARY : VaeTheme.TEXT_MUTED);
+        gg.fill(thumbX, thumbY, thumbX + thumbW, thumbY + thumbH, thumbFill);
+    }
+
+    static void drawCheckBox(GuiGraphics gg, int x, int y, int size, boolean checked, int accentColor, boolean hovered) {
+        int bg = checked ? ((accentColor & 0x00FFFFFF) | 0x44000000) : VaeTheme.BG_INPUT;
+        int bd = checked ? accentColor : (hovered ? VaeTheme.BORDER_HOVER : VaeTheme.BORDER_DEFAULT);
+        drawBox(gg, x, y, size, size, bg, bd);
+        if (checked) {
+            VaeIcon.CHECK.draw(gg, x + 2, y + 2, Math.max(4, size - 4), accentColor);
+        }
+    }
+
+    static int drawSpellSlotPips(GuiGraphics gg, int x, int y, int filled, int total, int maxPips) {
+        int clampedTotal = Math.max(0, total);
+        int clampedFilled = Math.max(0, Math.min(filled, Math.max(clampedTotal, filled)));
+        if (clampedTotal <= 0 && clampedFilled <= 0) {
+            drawBox(gg, x, y + 2, 5, 5, 0, VaeTheme.BORDER_SUBTLE);
+            return 7;
+        }
+        if (clampedTotal <= maxPips) {
+            int cx = x;
+            for (int i = 0; i < clampedTotal; i++) {
+                boolean has = i < clampedFilled;
+                drawBox(gg, cx, y + 2, 5, 5,
+                        has ? VaeTheme.ACCENT_PURPLE : 0,
+                        has ? VaeTheme.BORDER_MAGIC : VaeTheme.BORDER_DEFAULT);
+                cx += 7;
+            }
+            return cx - x;
+        }
+        return drawIconTextBadge(gg, x, y - 2, VaeIcon.LINK, clampedFilled + "/" + clampedTotal,
+                clampedFilled > 0 ? VaeTheme.ACCENT_PURPLE : VaeTheme.TEXT_MUTED);
+    }
+
+    static void drawStrikethrough(GuiGraphics gg, int x, int y, int width, int color) {
+        if (width <= 0) return;
+        gg.fill(x, y + 4, x + width, y + 5, color);
     }
 
     public static void drawSlider(GuiGraphics gg, int x, int y, int w, int h, double ratio, int fillColor, boolean warn) {
