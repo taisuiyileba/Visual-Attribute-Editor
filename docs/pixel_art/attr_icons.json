@@ -1,0 +1,282 @@
+{
+  "size": 16,
+  "palette": {
+    "k": "#1a181c",
+    "o": "#2b231e",
+    "d": "#4b525c",
+    "M": "#6d7682",
+    "m": "#96a1ad",
+    "l": "#d4dde6",
+    "w": "#ffffff",
+    "h": "#784f29",
+    "u": "#4d3017",
+    "g": "#d9a441",
+    "y": "#ffe680",
+    "b": "#8c5c20",
+    "c": "#59d2f5",
+    "C": "#c9f7ff",
+    "e": "#2682ba",
+    "r": "#d93632",
+    "R": "#ff6e52",
+    "n": "#7d1919",
+    "p": "#9b5be3",
+    "P": "#d9b5ff",
+    "v": "#512485",
+    "a": "#3fb86f",
+    "A": "#9ef7b8",
+    "t": "#1e5e3a",
+    "z": "#2b8ee6",
+    "Z": "#8ce5ff",
+    "x": "#174a82",
+    "s": "#9e5c2e",
+    "S": "#c98449",
+    "f": "#613518",
+    "q": "#26150b",
+    "j": "#ff9d3b",
+    "J": "#fff4bd",
+    "G": "#5aa84f",
+    "H": "#85d162"
+  },
+  "sprites": {
+    "attack_speed": {
+      "pixels": [
+        ".....ecccCC.....",
+        "...eccCCwwwCk...",
+        "..ecC...kkwwk...",
+        ".ec....klwwlkC..",
+        ".e....klwwmlkCc.",
+        ".....klwmldk.Ce.",
+        "....klwmldk..ce.",
+        "...klwmldk...ce.",
+        "..kggmldk...ce..",
+        "..kgygdk...ce...",
+        ".kuhbgk...ec....",
+        "kuhbk....e......",
+        "kuhk............",
+        "kkk.............",
+        "................",
+        "................"
+      ]
+    },
+    "knockback_resistance": {
+      "pixels": [
+        "................",
+        "..kkkkkkkkkkkk..",
+        ".kgyyyyyyyyyygk.",
+        ".kgddddddddddgk.",
+        ".kgdmllmmmmddgk.",
+        ".kgdmwlggmmddgk.",
+        ".kgdmlgyygmddgk.",
+        ".kgdmmgyygmddgk.",
+        ".kgdmmmggmmddgk.",
+        "..kgdmmmmmddgk..",
+        "..kgddmmmmddgk..",
+        "...kgddmmddgk...",
+        "....kgddddgk....",
+        ".....kggggk.....",
+        "......kkkk......",
+        "................"
+      ]
+    },
+    "armor_pierce": {
+      "pixels": [
+        "..........kkkkk.",
+        ".........kJyyyyk",
+        "....kkkk..kRjjyk",
+        "...kdmllmk.kjjyk",
+        "..kdmwlmmdkRjjk.",
+        "..kdmlmmJwwJyk..",
+        "..kdmmmJwwJmk...",
+        "..kdmmgJyyJdk...",
+        "..kdmmggmdkdk...",
+        "...kdmggmddk....",
+        "...kggdmddk.....",
+        "..kggk.kdk......",
+        ".kuhk...k.......",
+        "kuhk............",
+        "kkk.............",
+        "................"
+      ]
+    },
+    "armor_shred": {
+      "pixels": [
+        "................",
+        "..kkkkk..kkkkk..",
+        ".kdmllmkkmllmdk.",
+        ".kdmwlmkrkmlmdk.",
+        ".kdmlmmkRkmmmdk.",
+        ".kdmmmkrjrkmmddk",
+        ".kdmmkrjyykmmddk",
+        "..kdmkrJwwkmddk.",
+        "..kddkrjyykmddk.",
+        "...kdmmkRrkddk..",
+        "...kddmmkRkdk...",
+        "....kddmkrdk....",
+        ".....kddkRk.....",
+        "......kk.k......",
+        "................",
+        "................"
+      ]
+    },
+    "entity_reach": {
+      "pixels": [
+        ".........kkkkkk.",
+        "........kAAAAAk.",
+        "........kAaaAAk.",
+        ".........kkaAAk.",
+        ".........kaAAAk.",
+        "........kaAAkAk.",
+        ".......kAaa..kk.",
+        "......kkk.......",
+        ".....klwk.......",
+        "....klwmlk......",
+        "...klwmldk......",
+        "..kggmldk.......",
+        "..kgygdk........",
+        ".kuhbgk.........",
+        "kuhbk...........",
+        "kkkk............"
+      ]
+    },
+    "block_reach": {
+      "pixels": [
+        ".........kkkkkk.",
+        "........kyyyyyk.",
+        "........kyggyyk.",
+        ".........kkgyyk.",
+        ".........kgyyyk.",
+        "........kgyykyk.",
+        ".......kgyyk.kk.",
+        "...kkkk.kk......",
+        "..kHHHHk........",
+        ".kHHGGGHk.......",
+        ".kmmmmddk.......",
+        ".kmmmdddk.......",
+        ".kmmddddk.......",
+        ".kmmddddk.......",
+        "..kkkkkk........",
+        "................"
+      ]
+    },
+    "draw_speed": {
+      "pixels": [
+        "................",
+        ".......kkk......",
+        "......khhgk.....",
+        "..CC..kuhgk.....",
+        ".cc...kllugk....",
+        "......kl.kugk...",
+        "CC....kl..kugk..",
+        "cc...kklkkklwlk.",
+        ".....kuhhhhllwlk",
+        "CC....kl..kugk..",
+        ".cc...kl.kugk...",
+        "......kllugk....",
+        "......kuhgk.....",
+        "......khhgk.....",
+        ".......kkk......",
+        "................"
+      ]
+    },
+    "dps": {
+      "pixels": [
+        "................",
+        ".kkk........kkk.",
+        ".kwlk......klwk.",
+        "..klwk....kwlk..",
+        "...klwk..kwlk...",
+        "....klwkkwlk....",
+        ".....klwwlk.....",
+        ".....kJwwJk.....",
+        "....kglJylgk....",
+        "...kgygkkygyk...",
+        "..kuhbgkkkbhuk..",
+        ".kuhbk....kbhuk.",
+        ".kuhk......khuk.",
+        ".kkk........kkk.",
+        "................",
+        "................"
+      ]
+    },
+    "mana_regen": {
+      "pixels": [
+        "................",
+        ".....kk.........",
+        "....kZZk........",
+        "...kZzzZk.......",
+        "..kZzzzzZk......",
+        "..kZwwzzzZk.....",
+        ".kZzwzzzzxk.kk..",
+        ".kZzzzzzxxkkAAk.",
+        ".kzzzzzzxxkAAAAk",
+        ".kzzzzzxxkAAaaAk",
+        "..kzzzxxxk.kAAk.",
+        "..kxxxxxkk.kAAk.",
+        "...kkkkk...kAAk.",
+        "...........kAAk.",
+        "............kk..",
+        "................"
+      ]
+    },
+    "cast_time_reduction": {
+      "pixels": [
+        "................",
+        ".....kkkkkkkk...",
+        "....kgyyyyyygk..",
+        "....kkvPPPPvkk..",
+        ".....kvPppPvk...",
+        ".CC...kvppvk....",
+        ".cc....kvvk.....",
+        "CC.....kPPk.....",
+        ".cc...kvPPvk....",
+        ".....kvPppPvk...",
+        "....kvPppppPvk..",
+        "....kgyyyyyygk..",
+        ".....kkkkkkkk...",
+        "................",
+        "................",
+        "................"
+      ]
+    },
+    "summon_damage": {
+      "pixels": [
+        ".......kk.......",
+        "......kPPk......",
+        ".....kPppPk.....",
+        "....kPppppPk....",
+        "...kPpvvvvpPk...",
+        "...kpvvvvvvpk...",
+        "..kppvCvvCvppk..",
+        "..kppvZvvZvppk..",
+        "..kppvvvvvvppk..",
+        "...kppvvvvppk...",
+        "...kPppvvppPk...",
+        "....kPvkPkvk....",
+        "....kvk.kvk.....",
+        ".....k...k......",
+        "................",
+        "................"
+      ]
+    },
+    "backpack": {
+      "pixels": [
+        ".....qqqqqq.....",
+        "....qfSSSSfq....",
+        "...qfSSffSSfq...",
+        "..qfSSfSSfSSfq..",
+        "..qfSSfSSfSSfq..",
+        "..qfSSfSSfSSfq..",
+        ".qqffffggffffqq.",
+        "qsqfSSfyyfSSfqsq",
+        "qsqfSSfggfSSfqsq",
+        "qsqfssssssssfqsq",
+        "qsqfsSSSSSSsfqsq",
+        "qsqfsSssssSsfqsq",
+        ".qqfsSssssSsfqq.",
+        "..qfssssssssfq..",
+        "...qffffffffq...",
+        "....qqqqqqqq...."
+      ]
+    }
+  }
+}

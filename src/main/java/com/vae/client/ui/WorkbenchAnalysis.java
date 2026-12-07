@@ -36,10 +36,10 @@ import java.util.Set;
 import java.util.function.Supplier;
 
 /**
- * Right-hand live preview & impact sandbox:
- * - Tab 0: 1:1 simulated in-game Minecraft Tooltip (reflects unsaved draft attributes & NBT changes)
- * - Tab 1: Practical combat / character impact comparisons with beginner-friendly plain-text hints
- * - Tab 2 (Advanced Mode only): Raw modifier UUIDs & SNBT inspector
+ * Right-hand live preview panel:
+ * - Tab 0: Authentic simulated Minecraft item tooltip (reflecting unsaved changes)
+ * - Tab 1: Plain-language before/after combat and stat comparison inside a recessed well
+ * - Tab 2 (Advanced view only): Modifier UUIDs & raw SNBT data
  */
 final class WorkbenchAnalysis {
     private static final String ATTACK_DAMAGE = "minecraft:generic.attack_damage";
@@ -117,19 +117,19 @@ final class WorkbenchAnalysis {
             stale = false;
         }
 
-        screen.enableScaledScissor(gg, x, y, x + w, y + h);
         if (tab == 0) {
+            screen.enableScaledScissor(gg, x, y, x + w, y + h);
             renderGameTooltipPreview(gg, x, y, w, h, mx, my, stack, slot, instance, draftSpells, tip);
+            screen.disableScaledScissor(gg);
         } else if (tab == 1) {
-            renderComparisons(gg, x, y, w, h, mx, my, comparisons);
+            renderComparisons(screen, gg, x, y, w, h, mx, my, comparisons);
         } else {
             if (dataWidth != w) {
-                data = describeData(stack, w - 12, draft);
+                data = describeData(stack, w - 16, draft);
                 dataWidth = w;
             }
-            renderData(gg, x, y, w, h, mx, my);
+            renderData(screen, gg, x, y, w, h, mx, my);
         }
-        screen.disableScaledScissor(gg);
     }
 
     private void refresh(ItemStack stack, SlotTarget slot, String itemId, boolean instance,
@@ -143,7 +143,7 @@ final class WorkbenchAnalysis {
             preview = InstanceNbtEditor.isInstanceLocked(stack) ? original : engine.inspectWithTrace(stack, slot).finalModifiers;
         } else if (instance) {
             List<RuleEngine.CompiledStep> steps = candidate.get().stream()
-                    .map(entry -> new RuleEngine.CompiledStep("单件定制", false, entry)).toList();
+                    .map(entry -> new RuleEngine.CompiledStep("只改这件", false, entry)).toList();
             preview = RuleEngine.evaluatePure(itemId, slot, original, steps).finalModifiers;
         } else {
             preview = engine.previewWithCustomEntries(stack, slot, candidate.get()).finalModifiers;
@@ -248,7 +248,7 @@ final class WorkbenchAnalysis {
                     ? (origSpells != null && origSpells.present() && origMax != draftSpells.maxSpells()
                     ? " (" + draftSpells.spells().size() + "/" + origMax + "→" + draftSpells.maxSpells() + ")"
                     : " (" + draftSpells.spells().size() + "/" + draftSpells.maxSpells() + ")")
-                    : " (×)";
+                    : " (已清空)";
             tooltipLines.add("§d✦ 绑定法术" + slotInfo);
             Map<String, SpellEntry> origById = new LinkedHashMap<>();
             if (origSpells != null) {
@@ -339,8 +339,8 @@ final class WorkbenchAnalysis {
                 comparisons.add(new Comparison(name, beforeChar, afterChar, bText, aText, hint, sem.higherIsBetter(),
                         id, sem.category(), null, null));
             } else {
-                String bText = before.isEmpty() ? "—" : formatItemValue(sem, beforeItem, beforeOp);
-                String aText = after.isEmpty() ? "×" : formatItemValue(sem, afterItem, afterOp);
+                String bText = before.isEmpty() ? "无" : formatItemValue(sem, beforeItem, beforeOp);
+                String aText = after.isEmpty() ? "已移除" : formatItemValue(sem, afterItem, afterOp);
                 comparisons.add(new Comparison(name, beforeItem, afterItem, bText, aText, "", sem.higherIsBetter(),
                         id, sem.category(), null, null));
             }
@@ -354,8 +354,8 @@ final class WorkbenchAnalysis {
                             nbt.label(),
                             nbt.origBool() ? 1 : 0,
                             nbt.curBool() ? 1 : 0,
-                            nbt.origBool() ? "ON" : "OFF",
-                            nbt.curBool() ? "ON" : "OFF",
+                            nbt.origBool() ? "开启" : "关闭",
+                            nbt.curBool() ? "开启" : "关闭",
                             "",
                             true, null, null, nbt.adapterId(), nbt.key()
                     ));
@@ -390,7 +390,7 @@ final class WorkbenchAnalysis {
                 comparisons.add(new Comparison(
                         "绑定法术",
                         origCnt, nextCnt,
-                        String.valueOf(origCnt), String.valueOf(nextCnt),
+                        origCnt + " 个", nextCnt + " 个",
                         "",
                         true, null, null, null, null
                 ));
@@ -410,7 +410,7 @@ final class WorkbenchAnalysis {
             return AttributeSemantic.formatCompact(charVal * sem.displayScale()) + "%";
         }
         if ("minecraft:generic.movement_speed".equals(sem.attributeId())) {
-            return AttributeSemantic.formatCompact(charVal / 0.1 * 100.0) + "% 跑速";
+            return AttributeSemantic.formatCompact(charVal / 0.1 * 100.0) + "% 移速";
         }
         return AttributeSemantic.formatCompact(charVal);
     }
@@ -453,16 +453,28 @@ final class WorkbenchAnalysis {
     private void renderGameTooltipPreview(GuiGraphics gg, int x, int y, int w, int h, int mx, int my,
                                           ItemStack stack, SlotTarget slot, boolean instance,
                                           @Nullable SpellContainerState draftSpells, List<String> tip) {
-        int cardW = w - VaeScrollbar.BAR_WIDTH - 3;
-        List<String> wrapped = new ArrayList<>();
-        for (String line : tooltipLines) {
-            if (line.isEmpty()) wrapped.add("");
-            else wrapped.addAll(VaeDrawHelper.wrap(line, Math.max(40, cardW - 14)));
-        }
+        boolean validSlot = ItemClassifier.isSlotNaturallyValid(stack, slot);
+        boolean hasNonInnateSpells = draftSpells != null && draftSpells.present() && !draftSpells.spells().isEmpty()
+                && !IronsSpellbooksBridge.isInnateSpellItem(stack.getItem());
+        int notesH = 20;
+
         int lineH = 12;
-        int footerH = 18;
-        int tipAreaH = Math.max(48, h - footerH - 4);
+        int tipAreaH = Math.max(48, h - notesH - 4);
         int visibleLines = Math.max(1, (tipAreaH - 12) / lineH);
+        List<String> probeWrapped = new ArrayList<>();
+        for (String line : tooltipLines) {
+            if (line.isEmpty()) probeWrapped.add("");
+            else probeWrapped.addAll(VaeDrawHelper.wrap(line, Math.max(40, w - 14)));
+        }
+        boolean needsScroll = probeWrapped.size() > visibleLines;
+        int cardW = needsScroll ? (w - VaeScrollbar.BAR_WIDTH - 3) : w;
+        List<String> wrapped = needsScroll ? new ArrayList<>() : probeWrapped;
+        if (needsScroll) {
+            for (String line : tooltipLines) {
+                if (line.isEmpty()) wrapped.add("");
+                else wrapped.addAll(VaeDrawHelper.wrap(line, Math.max(40, cardW - 14)));
+            }
+        }
         offsets[0] = Mth.clamp(offsets[0], 0, Math.max(0, wrapped.size() - visibleLines));
 
         int boxH = Math.min(tipAreaH, Math.max(36, Math.min(wrapped.size(), visibleLines) * lineH + 14));
@@ -477,35 +489,36 @@ final class WorkbenchAnalysis {
         }
         scrollbar.draw(gg, x + w - VaeScrollbar.BAR_WIDTH, y + 2, boxH - 4, offsets[0], visibleLines, wrapped.size(), mx, my);
 
-        int badgeY = y + boxH + 5;
-        if (badgeY + 12 <= y + h) {
+        int barY = y + boxH + 7;
+        if (barY + 12 <= y + h) {
+            VaeDrawHelper.drawGrooveH(gg, x, barY - 4, w);
             int bx = x;
-            int maxX = x + cardW;
             VaeIcon scopeIcon = instance ? VaeIcon.CUBE : VaeIcon.GLOBE;
-            String scopeLabel = instance ? "单件" : "全服";
-            int scopeColor = instance ? VaeTheme.ACCENT_PURPLE : VaeTheme.ACCENT_BLUE;
-            int sw = VaeDrawHelper.drawIconTextBadge(gg, bx, badgeY, scopeIcon, scopeLabel, scopeColor);
-            if (VaeDrawHelper.hit(mx, my, bx, badgeY, sw, 12) && tip.isEmpty()) {
-                tip.add(instance ? "单件定制：仅修改当前这件物品，保留原始快照" : "全局规则：对全服所有同类物品生效且可随时撤销");
+            int scopeCol = instance ? VaeTheme.ACCENT_PURPLE : VaeTheme.BRASS_TEXT;
+            String scopeShort = instance ? "单件" : "同类";
+            scopeIcon.drawCentered(gg, bx + 5f, barY + 5.5f, 9f, scopeCol);
+            VaeDrawHelper.drawText(gg, scopeShort, bx + 12, barY + 0.5f, VaeTheme.TEXT_MUTED);
+            int sw = 12 + VaeDrawHelper.textWidth(scopeShort);
+            if (VaeDrawHelper.hit(mx, my, bx, barY, sw, 11) && tip.isEmpty()) {
+                tip.add(instance ? "单件修改：仅影响背包/手中这一件" : "同类规则：对所有同类物品生效，随时可还原");
             }
-            bx += sw + 4;
+            bx += sw + 8;
 
-            boolean validSlot = ItemClassifier.isSlotNaturallyValid(stack, slot);
-            if (!validSlot) {
-                int ww = VaeDrawHelper.drawIconTextBadge(gg, bx, badgeY, VaeIcon.WARNING, "非默认槽", VaeTheme.ACCENT_GOLD);
-                if (VaeDrawHelper.hit(mx, my, bx, badgeY, ww, 12) && tip.isEmpty()) {
-                    tip.add("此物品通常无法装备在「" + slot.getDisplayName() + "」");
+            if (!validSlot && bx + 14 <= x + w) {
+                int ww = VaeDrawHelper.drawIconChip(gg, bx, barY, VaeIcon.WARNING, VaeTheme.ACCENT_GOLD);
+                if (VaeDrawHelper.hit(mx, my, bx, barY, ww, 11) && tip.isEmpty()) {
+                    tip.add("非常规位置：此物品通常无法装备在「" + slot.getDisplayName() + "」");
                 }
-                bx += ww + 4;
+                bx += ww + 5;
             }
 
-            boolean hasNonInnateSpells = draftSpells != null && draftSpells.present() && !draftSpells.spells().isEmpty()
-                    && !IronsSpellbooksBridge.isInnateSpellItem(stack.getItem());
-            if (hasNonInnateSpells && bx + 24 <= maxX) {
-                int spw = VaeDrawHelper.drawIconTextBadge(gg, bx, badgeY, VaeIcon.LINK,
-                        String.valueOf(draftSpells.spells().size()), VaeTheme.ACCENT_PURPLE);
-                if (VaeDrawHelper.hit(mx, my, bx, badgeY, spw, 12) && tip.isEmpty()) {
-                    tip.add("已绑定 " + draftSpells.spells().size() + " 个铁魔法法术（手持/穿戴可施放）");
+            if (hasNonInnateSpells && bx + 22 <= x + w) {
+                VaeIcon.LINK.drawCentered(gg, bx + 5f, barY + 5.5f, 9f, VaeTheme.ACCENT_PURPLE);
+                String cnt = String.valueOf(draftSpells.spells().size());
+                VaeDrawHelper.drawText(gg, cnt, bx + 12, barY + 0.5f, VaeTheme.ACCENT_PURPLE);
+                int spw = 12 + VaeDrawHelper.textWidth(cnt);
+                if (VaeDrawHelper.hit(mx, my, bx, barY, spw, 11) && tip.isEmpty()) {
+                    tip.add("已绑定 " + draftSpells.spells().size() + " 个法术");
                 }
             }
         }
@@ -513,8 +526,8 @@ final class WorkbenchAnalysis {
 
     private List<String> describeData(ItemStack stack, int width, boolean draft) {
         List<String> lines = new ArrayList<>();
-        lines.add(draft ? "草稿修饰器" : "当前修饰器");
-        if (preview.isEmpty()) lines.add("当前槽位没有修饰器");
+        lines.add(draft ? "未保存的修饰器" : "当前生效修饰器");
+        if (preview.isEmpty()) lines.add("当前位置没有属性修饰器");
         preview.forEach((id, modifiers) -> {
             lines.addAll(VaeDrawHelper.wrap(id, width));
             for (var modifier : modifiers) {
@@ -529,78 +542,101 @@ final class WorkbenchAnalysis {
         return lines;
     }
 
-    private void renderComparisons(GuiGraphics gg, int x, int y, int w, int h, int mx, int my, List<Comparison> rows) {
+    private void renderComparisons(ScaledVaeScreen screen, GuiGraphics gg, int x, int y, int w, int h,
+                                   int mx, int my, List<Comparison> rows) {
+        VaeDrawHelper.drawRecessedWell(gg, x, y, w, h);
+        int innerX = x + 2;
+        int innerY = y + 2;
+        int innerW = w - 4;
+        int innerH = h - 4;
+        if (innerW <= 8 || innerH <= 8) return;
+
         if (rows.isEmpty()) {
             scrollbar.reset();
-            VaeDrawHelper.drawText(gg, "—", x + 4, y + 4, VaeTheme.TEXT_MUTED);
+            VaeDrawHelper.drawText(gg, "—", innerX + 6, innerY + 6, VaeTheme.TEXT_MUTED);
             return;
         }
         int pitch = 36;
-        int visible = Math.max(1, h / pitch);
+        int visible = Math.max(1, innerH / pitch);
         offsets[tab] = Mth.clamp(offsets[tab], 0, Math.max(0, rows.size() - visible));
+        boolean hasBar = rows.size() > visible;
+        int rowW = innerW - (hasBar ? VaeScrollbar.BAR_WIDTH + 2 : 0);
+
+        screen.enableScaledScissor(gg, innerX, innerY, innerX + innerW, innerY + innerH);
         for (int i = offsets[tab]; i < rows.size(); i++) {
-            int top = y + (i - offsets[tab]) * pitch;
-            if (top >= y + h) break;
+            int top = innerY + (i - offsets[tab]) * pitch;
+            if (top >= innerY + innerH) break;
             Comparison row = rows.get(i);
-            int cardW = w - VaeScrollbar.BAR_WIDTH - 3;
-            VaeDrawHelper.drawBox(gg, x, top, cardW, pitch - 3, VaeTheme.BG_CARD, VaeTheme.BORDER_SUBTLE);
-            boolean hasIcon = false;
+            int rowBg = (i % 2 == 0) ? VaeTheme.BG_ROW : VaeTheme.BG_ROW_ALT;
+            gg.fill(innerX, top, innerX + rowW, top + pitch - 1, rowBg);
+            VaeDrawHelper.drawRowSeparator(gg, innerX, top + pitch - 1, rowW);
+
             if (row.attrId() != null) {
-                hasIcon = VaeAttributeIcons.drawAttributeIcon(gg, row.attrId(), x + 5, top + 3, 10);
+                VaeAttributeIcons.drawAttributeIcon(gg, row.attrId(), innerX + 5, top + 4, 10);
             } else if (row.adapterId() != null) {
-                hasIcon = VaeAttributeIcons.drawNbtIcon(gg, row.adapterId(), row.nbtKey(), x + 5, top + 3, 10);
+                VaeAttributeIcons.drawNbtIcon(gg, row.adapterId(), row.nbtKey(), innerX + 5, top + 4, 10);
             } else if ("绑定法术".equals(row.label())) {
-                VaeIcon.LINK.draw(gg, x + 5, top + 3, 10, VaeTheme.ACCENT_PURPLE);
-                hasIcon = true;
+                VaeIcon.LINK.drawCentered(gg, innerX + 10f, top + 9f, 10f, VaeTheme.ACCENT_PURPLE);
             } else if ("DPS".equals(row.label())) {
-                VaeIcon.BOLT.draw(gg, x + 5, top + 3, 10, VaeTheme.ACCENT_GOLD);
-                hasIcon = true;
+                VaeAttributeIcons.drawDpsIcon(gg, innerX + 5, top + 4, 10);
             }
             double change = row.after() - row.before();
             boolean unchanged = Math.abs(change) < 0.00001;
             boolean improved = row.higherIsBetter() ? change > 0 : change < 0;
             int color = unchanged ? VaeTheme.TEXT_SECONDARY : improved ? VaeTheme.ACCENT_GREEN : VaeTheme.ACCENT_RED;
 
-            int rightX = x + cardW - 5;
+            int rightX = innerX + rowW - 5;
             if (!unchanged) {
                 rightX -= 10;
-                (change > 0 ? VaeIcon.ARROW_UP : VaeIcon.ARROW_DOWN).draw(gg, rightX, top + 4, 9, color);
+                (change > 0 ? VaeIcon.ARROW_UP : VaeIcon.ARROW_DOWN).drawCentered(gg, rightX + 4.5f, top + 9f, 9f, color);
                 rightX -= 3;
             }
             if (!row.hint().isBlank()) {
                 int hw = VaeDrawHelper.textWidth(row.hint());
-                if (rightX - hw > x + 46) {
+                if (rightX - hw > innerX + 46) {
                     rightX -= hw;
                     VaeDrawHelper.drawText(gg, row.hint(), rightX, top + 4, unchanged ? VaeTheme.TEXT_MUTED : color);
                     rightX -= 4;
                 }
             }
-            int labelX = hasIcon ? x + 18 : x + 6;
+            int labelX = innerX + 18;
             VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(row.label(), Math.max(20, rightX - labelX)), labelX, top + 4, VaeTheme.TEXT_PRIMARY);
 
-            VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(row.beforeText() + " → " + row.afterText(), cardW - 12),
-                    x + 6, top + 15, color);
+            VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(row.beforeText() + " → " + row.afterText(), rowW - 12),
+                    innerX + 6, top + 16, color);
 
-            gg.fill(x + 6, top + 27, x + cardW - 6, top + 28, VaeTheme.BORDER_DEFAULT);
+            // Recessed bar track comparing before (muted stone) vs after (green/red)
+            int barX = innerX + 6;
+            int barW = Math.max(12, rowW - 12);
+            gg.fill(barX, top + 28, barX + barW, top + 31, VaeTheme.BG_INPUT);
             double scale = Math.max(Math.abs(row.before()), Math.abs(row.after()));
             if (Double.isFinite(scale) && scale > 0) {
-                int chartW = cardW - 12;
-                gg.fill(x + 6, top + 26, x + 6 + (int) Math.round(Math.abs(row.before()) / scale * chartW), top + 27, VaeTheme.TEXT_MUTED);
-                gg.fill(x + 6, top + 28, x + 6 + (int) Math.round(Math.abs(row.after()) / scale * chartW), top + 29, color);
+                int beforeW = (int) Math.round(Math.abs(row.before()) / scale * barW);
+                int afterW = (int) Math.round(Math.abs(row.after()) / scale * barW);
+                if (beforeW > 0) gg.fill(barX, top + 28, barX + beforeW, top + 29, VaeTheme.TEXT_MUTED);
+                if (afterW > 0) gg.fill(barX, top + 29, barX + afterW, top + 31, color);
             }
         }
-        scrollbar.draw(gg, x + w - VaeScrollbar.BAR_WIDTH, y, h, offsets[tab], visible, rows.size(), mx, my);
+        screen.disableScaledScissor(gg);
+        scrollbar.draw(gg, innerX + innerW - VaeScrollbar.BAR_WIDTH, innerY, innerH, offsets[tab], visible, rows.size(), mx, my);
     }
 
-    private void renderData(GuiGraphics gg, int x, int y, int w, int h, int mx, int my) {
+    private void renderData(ScaledVaeScreen screen, GuiGraphics gg, int x, int y, int w, int h, int mx, int my) {
+        VaeDrawHelper.drawRecessedWell(gg, x, y, w, h, VaeTheme.BG_INPUT, false);
+        int innerX = x + 3;
+        int innerY = y + 3;
+        int innerW = w - 6;
+        int innerH = h - 6;
+        if (innerW <= 8 || innerH <= 8) return;
         int pitch = 13;
-        int visible = Math.max(1, h / pitch);
+        int visible = Math.max(1, innerH / pitch);
         offsets[tab] = Mth.clamp(offsets[tab], 0, Math.max(0, data.size() - visible));
-        VaeDrawHelper.drawBox(gg, x, y, w - VaeScrollbar.BAR_WIDTH - 3, h, VaeTheme.BG_INPUT, VaeTheme.BORDER_SUBTLE);
+        screen.enableScaledScissor(gg, innerX, innerY, innerX + innerW, innerY + innerH);
         for (int i = offsets[tab]; i < data.size() && i - offsets[tab] < visible; i++) {
-            VaeDrawHelper.drawText(gg, data.get(i), x + 4, y + 3 + (i - offsets[tab]) * pitch, VaeTheme.TEXT_SECONDARY);
+            VaeDrawHelper.drawText(gg, data.get(i), innerX + 2, innerY + (i - offsets[tab]) * pitch, VaeTheme.TEXT_SECONDARY);
         }
-        scrollbar.draw(gg, x + w - VaeScrollbar.BAR_WIDTH, y, h, offsets[tab], visible, data.size(), mx, my);
+        screen.disableScaledScissor(gg);
+        scrollbar.draw(gg, innerX + innerW - VaeScrollbar.BAR_WIDTH, innerY, innerH, offsets[tab], visible, data.size(), mx, my);
     }
 
     private record Comparison(String label, double before, double after,

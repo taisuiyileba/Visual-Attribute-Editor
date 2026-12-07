@@ -6,13 +6,50 @@ import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Shared drawing primitives for the editor's square frames and text. */
+/**
+ * Shared Dark Deepslate Workshop drawing primitives:
+ * 3D pixel-beveled stone slabs, recessed wells/slots, engraved grooves, and forged-brass controls.
+ */
 public final class VaeDrawHelper {
+    enum ButtonTone {
+        STONE,
+        BRASS,
+        SELECTED,
+        PURPLE_SELECTED,
+        SUCCESS,
+        WARNING,
+        DANGER,
+        DANGER_SOLID,
+        SUBTLE
+    }
+
     private VaeDrawHelper() {
     }
 
     public static void drawText(GuiGraphics gg, String text, float x, float y, int color) {
         VaeSmoothFont.getInstance().draw(gg, text, x, y, color);
+    }
+
+    public static void drawShadowText(GuiGraphics gg, String text, float x, float y, int color) {
+        if (text == null || text.isEmpty()) return;
+        if (color != VaeTheme.TEXT_DARK && color != VaeTheme.TEXT_DISABLED) {
+            VaeSmoothFont.getInstance().draw(gg, stripFormatting(text), x + 1f, y + 1f, VaeTheme.TEXT_SHADOW);
+        }
+        VaeSmoothFont.getInstance().draw(gg, text, x, y, color);
+    }
+
+    private static String stripFormatting(String text) {
+        if (text.indexOf('§') < 0) return text;
+        StringBuilder sb = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '§' && i + 1 < text.length()) {
+                i++;
+                continue;
+            }
+            sb.append(c);
+        }
+        return sb.toString();
     }
 
     public static int textWidth(String text) {
@@ -24,89 +61,310 @@ public final class VaeDrawHelper {
     }
 
     public static void drawHeading(GuiGraphics gg, String text, int x, int y, int maxWidth, int color) {
-        float scale = 1.25f;
+        float scale = 1.2f;
         gg.pose().pushPose();
         gg.pose().translate(x, y, 0);
         gg.pose().scale(scale, scale, 1);
-        drawText(gg, trim(text, (int) (maxWidth / scale)), 0, 0, color);
+        drawShadowText(gg, trim(text, (int) (maxWidth / scale)), 0, 0, color);
         gg.pose().popPose();
     }
 
-    static void drawWindowHeader(GuiGraphics gg, int x, int y, int w, String label, VaeIcon icon) {
-        gg.fill(x + 1, y + 22, x + w - 1, y + 23, VaeTheme.BORDER_SUBTLE);
-        icon.draw(gg, x + 8, y + 5, 13, VaeTheme.ACCENT_BLUE);
-        drawHeading(gg, label, x + 28, y + 5, w - 80, VaeTheme.TEXT_PRIMARY);
-    }
+    /**
+     * Main solid deepslate window frame with 1px notched Minecraft outer border,
+     * 3D raised stone bevel, and restrained forged-brass corner clamps.
+     */
+    static void drawWindowFrame(GuiGraphics gg, int x, int y, int w, int h) {
+        if (w <= 4 || h <= 4) return;
+        // Notched outer ink border (classic Minecraft GUI silhouette)
+        gg.fill(x + 1, y, x + w - 1, y + 1, VaeTheme.BORDER_OUTER);
+        gg.fill(x + 1, y + h - 1, x + w - 1, y + h, VaeTheme.BORDER_OUTER);
+        gg.fill(x, y + 1, x + 1, y + h - 1, VaeTheme.BORDER_OUTER);
+        gg.fill(x + w - 1, y + 1, x + w, y + h - 1, VaeTheme.BORDER_OUTER);
 
-    public static void drawBox(GuiGraphics gg, int x, int y, int w, int h, int background, int border) {
-        if (w <= 0 || h <= 0) return;
-        if (w <= 2 || h <= 2) {
-            gg.fill(x, y, x + w, y + h, border);
-            return;
+        // Solid warm charcoal stone body
+        gg.fill(x + 1, y + 1, x + w - 1, y + h - 1, VaeTheme.BG_WINDOW);
+
+        // Inner 3D raised pixel bevel
+        gg.fill(x + 1, y + 1, x + w - 2, y + 2, VaeTheme.BEVEL_LIGHT);
+        gg.fill(x + 1, y + 2, x + 2, y + h - 2, VaeTheme.BEVEL_LIGHT);
+        gg.fill(x + 2, y + h - 2, x + w - 1, y + h - 1, VaeTheme.BEVEL_DARK);
+        gg.fill(x + w - 2, y + 2, x + w - 1, y + h - 2, VaeTheme.BEVEL_DARK);
+        gg.fill(x + w - 2, y + 1, x + w - 1, y + 2, VaeTheme.BEVEL_CORNER);
+        gg.fill(x + 1, y + h - 2, x + 2, y + h - 1, VaeTheme.BEVEL_CORNER);
+
+        // Subtle forged-brass corner clamps seated along the 1px bevel ring
+        int clamp = Math.min(7, Math.min(w, h) / 6);
+        if (clamp >= 3) {
+            // Top-left lit brass
+            gg.fill(x + 1, y + 1, x + 1 + clamp, y + 2, VaeTheme.BRASS_LIGHT);
+            gg.fill(x + 1, y + 2, x + 2, y + 1 + clamp, VaeTheme.BRASS_LIGHT);
+            // Top-right warm brass
+            gg.fill(x + w - 1 - clamp, y + 1, x + w - 1, y + 2, VaeTheme.BRASS_FILL);
+            gg.fill(x + w - 2, y + 2, x + w - 1, y + 1 + clamp, VaeTheme.BRASS_BORDER);
+            // Bottom-left warm brass
+            gg.fill(x + 1, y + h - 1 - clamp, x + 2, y + h - 1, VaeTheme.BRASS_FILL);
+            gg.fill(x + 2, y + h - 2, x + 1 + clamp, y + h - 1, VaeTheme.BRASS_BORDER);
+            // Bottom-right burnished brass
+            gg.fill(x + w - 1 - clamp, y + h - 2, x + w - 1, y + h - 1, VaeTheme.BRASS_BORDER);
+            gg.fill(x + w - 2, y + h - 1 - clamp, x + w - 1, y + h - 2, VaeTheme.BRASS_BORDER);
         }
-        if ((background >>> 24) != 0) gg.fill(x + 1, y + 1, x + w - 1, y + h - 1, background);
-        gg.fill(x, y, x + w, y + 1, border);
-        gg.fill(x, y + h - 1, x + w, y + h, border);
-        gg.fill(x, y + 1, x + 1, y + h - 1, border);
-        gg.fill(x + w - 1, y + 1, x + w, y + h - 1, border);
     }
 
-    static void drawControl(GuiGraphics gg, int x, int y, int w, int h, int state, int border, boolean hovered) {
-        boolean isSelectedBlue = state == VaeTheme.BG_CARD_SELECTED;
-        boolean isSelectedPurple = state == VaeTheme.BG_SELECTED_PURPLE;
-        int outline = switch (state) {
-            case VaeTheme.BG_CARD_SELECTED, VaeTheme.ACCENT_BLUE -> hovered ? VaeTheme.BORDER_ACCENT_BRIGHT : VaeTheme.BORDER_ACCENT;
-            case VaeTheme.BG_SELECTED_PURPLE, VaeTheme.ACCENT_PURPLE -> hovered ? 0xFFE0D2FF : VaeTheme.BORDER_MAGIC;
-            case VaeTheme.BG_DANGER, VaeTheme.ACCENT_RED -> hovered ? 0xFFFFA8B0 : VaeTheme.ACCENT_RED;
-            case VaeTheme.BG_SUCCESS, VaeTheme.ACCENT_GREEN -> hovered ? 0xFFA2E8CF : VaeTheme.ACCENT_GREEN;
-            case VaeTheme.BG_WARNING, VaeTheme.ACCENT_GOLD -> hovered ? 0xFFFFD899 : VaeTheme.ACCENT_GOLD;
-            default -> hovered ? VaeTheme.BORDER_HOVER : border;
-        };
-        int fill;
-        if (isSelectedBlue) {
-            fill = hovered ? VaeTheme.BG_CARD_SELECTED_HOVER : VaeTheme.BG_CARD_SELECTED;
-        } else if (isSelectedPurple) {
-            fill = hovered ? VaeTheme.BG_SELECTED_PURPLE_HOVER : VaeTheme.BG_SELECTED_PURPLE;
-        } else if (hovered) {
-            if (state == VaeTheme.BG_CONTROL || state == VaeTheme.BG_CARD || state == VaeTheme.BG_PANEL || state == VaeTheme.BG_HEADER) {
-                fill = VaeTheme.BG_CONTROL_HOVER;
-            } else if ((state >>> 24) != 0) {
-                fill = brighten(state, 18);
-            } else {
-                fill = state;
+    /** Header band inside a modal window frame with chiseled bottom groove and brass icon. */
+    static void drawWindowHeader(GuiGraphics gg, int x, int y, int w, String label, VaeIcon icon) {
+        gg.fill(x + 2, y + 2, x + w - 2, y + 23, VaeTheme.BG_HEADER);
+        drawGrooveH(gg, x + 2, y + 23, w - 4);
+        icon.drawCentered(gg, x + 15f, y + 12.5f, 12f, VaeTheme.BRASS_TEXT);
+        drawHeading(gg, label, x + 26, y + 6, w - 84, VaeTheme.TEXT_PRIMARY);
+    }
+
+    /** Elevated floating slab for dropdowns, dialogs, and popups. */
+    static void drawFloatingFrame(GuiGraphics gg, int x, int y, int w, int h) {
+        if (w <= 4 || h <= 4) return;
+        // Drop shadow
+        gg.fill(x + 2, y + h, x + w + 2, y + h + 2, 0x66080706);
+        gg.fill(x + w, y + 2, x + w + 2, y + h, 0x66080706);
+
+        // Outer frame + solid stone fill
+        gg.fill(x, y, x + w, y + h, VaeTheme.BORDER_OUTER);
+        gg.fill(x + 1, y + 1, x + w - 1, y + h - 1, VaeTheme.BG_FLOATING);
+
+        // Raised bevel with warm forged-brass top lip
+        gg.fill(x + 1, y + 1, x + w - 1, y + 2, VaeTheme.BRASS_BORDER);
+        gg.fill(x + 1, y + 2, x + 2, y + h - 2, VaeTheme.BEVEL_LIGHT);
+        gg.fill(x + 2, y + h - 2, x + w - 1, y + h - 1, VaeTheme.BEVEL_DARK);
+        gg.fill(x + w - 2, y + 2, x + w - 1, y + h - 2, VaeTheme.BEVEL_DARK);
+        gg.fill(x + 1, y + h - 2, x + 2, y + h - 1, VaeTheme.BEVEL_CORNER);
+    }
+
+    /** Recessed stone pit/well (inverted 3D bevel: top-left shadow, bottom-right highlight). */
+    static void drawRecessedWell(GuiGraphics gg, int x, int y, int w, int h) {
+        drawRecessedWell(gg, x, y, w, h, VaeTheme.BG_WELL, false);
+    }
+
+    static void drawRecessedWell(GuiGraphics gg, int x, int y, int w, int h, int fill, boolean focused) {
+        if (w <= 2 || h <= 2) return;
+        gg.fill(x + 1, y + 1, x + w - 1, y + h - 1, fill);
+        if (focused) {
+            // Crisp forged-brass focus rim
+            gg.fill(x, y, x + w, y + 1, VaeTheme.BRASS_BORDER);
+            gg.fill(x, y + h - 1, x + w, y + h, VaeTheme.BRASS_BORDER);
+            gg.fill(x, y + 1, x + 1, y + h - 1, VaeTheme.BRASS_BORDER);
+            gg.fill(x + w - 1, y + 1, x + w, y + h - 1, VaeTheme.BRASS_BORDER);
+            if (w > 4 && h > 4) {
+                gg.fill(x + 1, y + 1, x + w - 1, y + 2, VaeTheme.INSET_DARK);
             }
         } else {
-            fill = state;
-        }
-        drawBox(gg, x, y, w, h, fill, outline);
-        if (isSelectedBlue && w > 4 && h > 4) {
-            gg.fill(x + 2, y + h - 2, x + w - 2, y + h - 1, VaeTheme.BORDER_ACCENT);
-        } else if (isSelectedPurple && w > 4 && h > 4) {
-            gg.fill(x + 2, y + h - 2, x + w - 2, y + h - 1, VaeTheme.BORDER_MAGIC);
+            gg.fill(x, y, x + w - 1, y + 1, VaeTheme.INSET_DARK);
+            gg.fill(x, y + 1, x + 1, y + h - 1, VaeTheme.INSET_DARK);
+            gg.fill(x + 1, y + h - 1, x + w, y + h, VaeTheme.INSET_LIGHT);
+            gg.fill(x + w - 1, y + 1, x + w, y + h - 1, VaeTheme.INSET_LIGHT);
+            gg.fill(x + w - 1, y, x + w, y + 1, VaeTheme.INSET_CORNER);
+            gg.fill(x, y + h - 1, x + 1, y + h, VaeTheme.INSET_CORNER);
         }
     }
 
-    public static void drawButtonBox(GuiGraphics gg, int x, int y, int w, int h, String label,
-                                     int bgColor, int borderColor, int textColor, boolean hovered) {
+    /** Classic Minecraft recessed item icon slot. */
+    static void drawItemSlot(GuiGraphics gg, int x, int y, int size) {
+        drawRecessedWell(gg, x, y, size, size, VaeTheme.BG_SLOT, false);
+    }
+
+    /** Engraved 2px horizontal chisel groove separating workshop zones cleanly without nested boxes. */
+    static void drawGrooveH(GuiGraphics gg, int x, int y, int w) {
+        if (w <= 0) return;
+        gg.fill(x, y, x + w, y + 1, VaeTheme.DIVIDER_DARK);
+        gg.fill(x, y + 1, x + w, y + 2, VaeTheme.DIVIDER_LIGHT);
+    }
+
+    /** Engraved 2px vertical chisel groove separating columns cleanly without nested boxes. */
+    static void drawGrooveV(GuiGraphics gg, int x, int y, int h) {
+        if (h <= 0) return;
+        gg.fill(x, y, x + 1, y + h, VaeTheme.DIVIDER_DARK);
+        gg.fill(x + 1, y, x + 2, y + h, VaeTheme.DIVIDER_LIGHT);
+    }
+
+    /** Subtle 1px row hairline inside recessed wells. */
+    static void drawRowSeparator(GuiGraphics gg, int x, int y, int w) {
+        if (w <= 0) return;
+        gg.fill(x, y, x + w, y + 1, VaeTheme.ROW_SEPARATOR);
+    }
+
+    /** Tactile 3D pixel-beveled button surface. */
+    static void drawButtonSurface(GuiGraphics gg, int x, int y, int w, int h, ButtonTone tone, boolean hovered, boolean enabled) {
         if (w <= 2 || h <= 2) return;
-        drawControl(gg, x, y, w, h, bgColor, borderColor, hovered);
+        if (!enabled) {
+            gg.fill(x, y, x + w, y + h, VaeTheme.DIVIDER_DARK);
+            gg.fill(x + 1, y + 1, x + w - 1, y + h - 1, VaeTheme.BG_CONTROL_DISABLED);
+            return;
+        }
+        if (tone == ButtonTone.SUBTLE) {
+            if (!hovered) return;
+            drawBeveledRect(gg, x, y, w, h, VaeTheme.BORDER_OUTER, VaeTheme.BG_CONTROL_HOVER,
+                    VaeTheme.BTN_LIGHT, VaeTheme.BTN_DARK, VaeTheme.BEVEL_CORNER);
+            return;
+        }
+
+        int outer = VaeTheme.BORDER_OUTER;
+        int fill;
+        int light;
+        int dark;
+        int corner = VaeTheme.BEVEL_CORNER;
+
+        switch (tone) {
+            case BRASS -> {
+                fill = hovered ? VaeTheme.BRASS_HOVER : VaeTheme.BRASS_FILL;
+                light = VaeTheme.BRASS_LIGHT;
+                dark = VaeTheme.BRASS_DARK;
+                corner = VaeTheme.BRASS_BORDER;
+            }
+            case SELECTED -> {
+                outer = VaeTheme.BRASS_BORDER;
+                fill = hovered ? VaeTheme.BRASS_SEL_HOVER : VaeTheme.BRASS_SELECTED;
+                light = VaeTheme.BRASS_SEL_LIGHT;
+                dark = VaeTheme.BRASS_SEL_DARK;
+                corner = VaeTheme.BRASS_SELECTED;
+            }
+            case PURPLE_SELECTED -> {
+                outer = VaeTheme.BORDER_PURPLE;
+                fill = hovered ? VaeTheme.BG_PURPLE_HOVER : VaeTheme.BG_PURPLE;
+                light = VaeTheme.BG_PURPLE_LIGHT;
+                dark = VaeTheme.BG_PURPLE_DARK;
+                corner = VaeTheme.BG_PURPLE;
+            }
+            case SUCCESS -> {
+                fill = hovered ? VaeTheme.BG_SUCCESS_HOVER : VaeTheme.BG_SUCCESS;
+                light = VaeTheme.BG_SUCCESS_LIGHT;
+                dark = VaeTheme.BG_SUCCESS_DARK;
+                corner = VaeTheme.BG_SUCCESS;
+            }
+            case WARNING -> {
+                fill = hovered ? VaeTheme.BG_WARNING_HOVER : VaeTheme.BG_WARNING;
+                light = VaeTheme.BG_WARNING_LIGHT;
+                dark = VaeTheme.BG_WARNING_DARK;
+                corner = VaeTheme.BG_WARNING;
+            }
+            case DANGER -> {
+                fill = hovered ? VaeTheme.BG_DANGER_HOVER : VaeTheme.BG_DANGER;
+                light = VaeTheme.BG_DANGER_LIGHT;
+                dark = VaeTheme.BG_DANGER_DARK;
+                corner = VaeTheme.BG_DANGER;
+            }
+            case DANGER_SOLID -> {
+                fill = hovered ? brighten(VaeTheme.ACCENT_RED, 16) : VaeTheme.ACCENT_RED;
+                light = VaeTheme.DANGER_SOLID_LIGHT;
+                dark = VaeTheme.DANGER_SOLID_DARK;
+                corner = VaeTheme.ACCENT_RED;
+            }
+            default -> {
+                fill = hovered ? VaeTheme.BG_CONTROL_HOVER : VaeTheme.BG_CONTROL;
+                light = hovered ? VaeTheme.BTN_HOVER_LIGHT : VaeTheme.BTN_LIGHT;
+                dark = VaeTheme.BTN_DARK;
+            }
+        }
+        drawBeveledRect(gg, x, y, w, h, outer, fill, light, dark, corner);
+    }
+
+    private static void drawBeveledRect(GuiGraphics gg, int x, int y, int w, int h,
+                                        int outer, int fill, int light, int dark, int corner) {
+        gg.fill(x, y, x + w, y + 1, outer);
+        gg.fill(x, y + h - 1, x + w, y + h, outer);
+        gg.fill(x, y + 1, x + 1, y + h - 1, outer);
+        gg.fill(x + w - 1, y + 1, x + w, y + h - 1, outer);
+        if (w <= 4 || h <= 4) {
+            if (w > 2 && h > 2) gg.fill(x + 1, y + 1, x + w - 1, y + h - 1, fill);
+            return;
+        }
+        gg.fill(x + 1, y + 1, x + w - 1, y + h - 1, fill);
+        gg.fill(x + 1, y + 1, x + w - 2, y + 2, light);
+        gg.fill(x + 1, y + 2, x + 2, y + h - 2, light);
+        gg.fill(x + 2, y + h - 2, x + w - 1, y + h - 1, dark);
+        gg.fill(x + w - 2, y + 2, x + w - 1, y + h - 2, dark);
+        gg.fill(x + w - 2, y + 1, x + w - 1, y + 2, corner);
+        gg.fill(x + 1, y + h - 2, x + 2, y + h - 1, corner);
+    }
+
+    static int resolveButtonFg(ButtonTone tone, int requested, boolean enabled) {
+        if (!enabled) return VaeTheme.TEXT_DISABLED;
+        if (tone == ButtonTone.BRASS || tone == ButtonTone.DANGER_SOLID) return VaeTheme.TEXT_DARK;
+        return requested == VaeTheme.TEXT_DARK ? VaeTheme.TEXT_PRIMARY : requested;
+    }
+
+    /** Optical vertical Y for text centered inside a control spanning [y, y + h]. */
+    static float centeredTextY(int y, int h) {
+        return y + (h - 10.0f) * 0.5f;
+    }
+
+    static void drawButton(GuiGraphics gg, int x, int y, int w, int h, String label,
+                           ButtonTone tone, int textColor, boolean hovered, boolean enabled) {
+        if (w <= 2 || h <= 2) return;
+        drawButtonSurface(gg, x, y, w, h, tone, hovered && enabled, enabled);
         String trimmed = trim(label, Math.max(4, w - 6));
         int tw = textWidth(trimmed);
-        boolean solidBright = bgColor == VaeTheme.ACCENT_BLUE || bgColor == VaeTheme.ACCENT_GREEN
-                || bgColor == VaeTheme.ACCENT_RED || bgColor == VaeTheme.ACCENT_GOLD;
-        int fg = (textColor == VaeTheme.TEXT_DARK && !solidBright) ? VaeTheme.TEXT_PRIMARY : textColor;
-        drawText(gg, trimmed, x + (w - tw) / 2.0f, y + (h - 9) / 2, fg);
+        int fg = resolveButtonFg(tone, textColor, enabled);
+        drawShadowText(gg, trimmed, x + (w - tw) * 0.5f, centeredTextY(y, h), fg);
+    }
+
+    static void drawIconButton(GuiGraphics gg, int x, int y, int w, int h, VaeIcon icon, int iconSize,
+                               ButtonTone tone, int iconColor, boolean hovered, boolean enabled) {
+        if (w <= 2 || h <= 2) return;
+        drawButtonSurface(gg, x, y, w, h, tone, hovered && enabled, enabled);
+        int fg = resolveButtonFg(tone, iconColor, enabled);
+        float sz = Math.min(iconSize, Math.min(w - 4, h - 4));
+        if (sz > 0) {
+            icon.drawCentered(gg, x + w * 0.5f, y + h * 0.5f, sz, fg);
+        }
+    }
+
+    static void drawIconLabelButton(GuiGraphics gg, int x, int y, int w, int h, @Nullable VaeIcon icon, String label,
+                                    ButtonTone tone, int fgColor, boolean hovered, boolean enabled) {
+        if (w <= 2 || h <= 2) return;
+        if (icon == null) {
+            drawButton(gg, x, y, w, h, label, tone, fgColor, hovered, enabled);
+            return;
+        }
+        drawButtonSurface(gg, x, y, w, h, tone, hovered && enabled, enabled);
+        int fg = resolveButtonFg(tone, fgColor, enabled);
+        float iconSize = Math.min(11f, Math.max(8f, h - 7f));
+        float visIconW = icon.visualWidth(iconSize);
+        float gap = 3.5f;
+        String trimmed = label.isEmpty() ? "" : trim(label, Math.max(4, (int) Math.floor(w - visIconW - gap - 8)));
+        int tw = trimmed.isEmpty() ? 0 : textWidth(trimmed);
+        float totalW = visIconW + (tw > 0 ? gap + tw : 0);
+        float startX = x + Math.max(3f, (w - totalW) * 0.5f);
+        icon.drawCentered(gg, startX + visIconW * 0.5f, y + h * 0.5f, iconSize, fg);
+        if (tw > 0) {
+            drawShadowText(gg, trimmed, startX + visIconW + gap, centeredTextY(y, h), fg);
+        }
+    }
+
+    static void drawDropdownButton(GuiGraphics gg, int x, int y, int w, int h, @Nullable VaeIcon leftIcon, String label,
+                                   ButtonTone tone, int fgColor, boolean hovered, boolean enabled) {
+        if (w <= 2 || h <= 2) return;
+        drawButtonSurface(gg, x, y, w, h, tone, hovered && enabled, enabled);
+        int fg = resolveButtonFg(tone, fgColor, enabled);
+        float iconSize = Math.min(10f, Math.max(8f, h - 7f));
+        float textX = x + 6f;
+        if (leftIcon != null) {
+            float visW = leftIcon.visualWidth(iconSize);
+            leftIcon.drawCentered(gg, x + 5f + visW * 0.5f, y + h * 0.5f, iconSize, fg);
+            textX = x + 5f + visW + 4f;
+        }
+        float chevronSize = 8f;
+        float chevronCx = x + w - 8f;
+        int maxLabelW = Math.max(4, (int) Math.floor(chevronCx - 5f - textX));
+        drawShadowText(gg, trim(label, maxLabelW), textX, centeredTextY(y, h), fg);
+        if (chevronCx - 4f > textX) {
+            VaeIcon.CHEVRON_DOWN.drawCentered(gg, chevronCx, y + h * 0.5f, chevronSize,
+                    !enabled ? VaeTheme.TEXT_DISABLED : (hovered ? VaeTheme.BRASS_TEXT : VaeTheme.TEXT_MUTED));
+        }
     }
 
     static void drawInputCell(GuiGraphics gg, int x, int y, int w, int h, String label, int textColor, boolean hovered) {
         if (w <= 2 || h <= 2) return;
-        drawBox(gg, x, y, w, h, VaeTheme.BG_INPUT, hovered ? VaeTheme.BORDER_ACCENT : VaeTheme.BORDER_DEFAULT);
-        if (hovered && w > 6) {
-            gg.fill(x + 2, y + h - 2, x + w - 2, y + h - 1, VaeTheme.ACCENT_BLUE);
-        }
+        drawRecessedWell(gg, x, y, w, h, VaeTheme.BG_INPUT, hovered);
         String trimmed = trim(label, Math.max(4, w - 6));
         int tw = textWidth(trimmed);
-        drawText(gg, trimmed, x + (w - tw) / 2.0f, y + (h - 9) / 2, textColor);
+        drawText(gg, trimmed, x + (w - tw) * 0.5f, centeredTextY(y, h), textColor);
     }
 
     static void drawMcTooltipBox(GuiGraphics gg, int x, int y, int w, int h) {
@@ -128,144 +386,87 @@ public final class VaeDrawHelper {
         return (a << 24) | (r << 16) | (g << 8) | b;
     }
 
-    public static int drawBadge(GuiGraphics gg, int x, int y, String text, int color) {
-        int w = textWidth(text) + 8;
-        int bg = (color & 0x00FFFFFF) | 0x26000000;
-        int bd = (color & 0x00FFFFFF) | 0x77000000;
-        drawBox(gg, x, y, w, 12, bg, bd);
-        drawText(gg, text, x + 4, y + 2, color);
+    /** Compact iconic status chip (e.g. + for newly added, × for removed, layers for batch) replacing text words. */
+    static int drawIconChip(GuiGraphics gg, int x, int y, VaeIcon icon, int color) {
+        int w = 13;
+        int h = 11;
+        drawRecessedWell(gg, x, y, w, h, VaeTheme.BG_WELL, false);
+        icon.drawCentered(gg, x + w * 0.5f, y + h * 0.5f, 7.2f, color);
         return w;
     }
 
-    static int drawIconBadge(GuiGraphics gg, int x, int y, VaeIcon icon, int color) {
-        int w = 14;
-        int bg = (color & 0x00FFFFFF) | 0x26000000;
-        int bd = (color & 0x00FFFFFF) | 0x77000000;
-        drawBox(gg, x, y, w, 12, bg, bd);
-        icon.draw(gg, x + 3, y + 2, 8, color);
+    /** Crisp flat muted inline tag (no neon outline box). */
+    static int drawInlineTag(GuiGraphics gg, int x, int y, String text, int color) {
+        int w = textWidth(text) + 6;
+        gg.fill(x, y, x + w, y + 11, VaeTheme.BG_WELL);
+        drawText(gg, text, x + 3, y + 0.5f, color);
         return w;
     }
 
-    static int drawIconTextBadge(GuiGraphics gg, int x, int y, VaeIcon icon, String text, int color) {
-        int tw = text.isEmpty() ? 0 : textWidth(text) + 3;
-        int w = 14 + tw;
-        int bg = (color & 0x00FFFFFF) | 0x26000000;
-        int bd = (color & 0x00FFFFFF) | 0x77000000;
-        drawBox(gg, x, y, w, 12, bg, bd);
-        icon.draw(gg, x + 3, y + 2, 8, color);
-        if (!text.isEmpty()) {
-            drawText(gg, text, x + 13, y + 2, color);
-        }
-        return w;
-    }
-
-    static void drawIconButton(GuiGraphics gg, int x, int y, int w, int h, VaeIcon icon, int iconSize,
-                               int bgColor, int borderColor, int iconColor, boolean hovered) {
-        if (w <= 2 || h <= 2) return;
-        drawControl(gg, x, y, w, h, bgColor, borderColor, hovered);
-        int sz = Math.min(iconSize, Math.min(w - 4, h - 4));
-        if (sz > 0) {
-            icon.draw(gg, x + (w - sz) / 2, y + (h - sz) / 2, sz, iconColor);
-        }
-    }
-
-    static void drawIconLabelButton(GuiGraphics gg, int x, int y, int w, int h, @Nullable VaeIcon icon, String label,
-                                    int bgColor, int borderColor, int fgColor, boolean hovered) {
-        if (w <= 2 || h <= 2) return;
-        if (icon == null) {
-            drawButtonBox(gg, x, y, w, h, label, bgColor, borderColor, fgColor, hovered);
-            return;
-        }
-        drawControl(gg, x, y, w, h, bgColor, borderColor, hovered);
-        boolean solidBright = bgColor == VaeTheme.ACCENT_BLUE || bgColor == VaeTheme.ACCENT_GREEN
-                || bgColor == VaeTheme.ACCENT_RED || bgColor == VaeTheme.ACCENT_GOLD;
-        int fg = (fgColor == VaeTheme.TEXT_DARK && !solidBright) ? VaeTheme.TEXT_PRIMARY : fgColor;
-        int iconSize = Math.min(11, Math.max(8, h - 6));
-        String trimmed = label.isEmpty() ? "" : trim(label, Math.max(4, w - iconSize - 11));
-        int tw = trimmed.isEmpty() ? 0 : textWidth(trimmed);
-        int totalW = iconSize + (tw > 0 ? 4 + tw : 0);
-        int startX = x + Math.max(3, (w - totalW) / 2);
-        icon.draw(gg, startX, y + (h - iconSize) / 2, iconSize, fg);
-        if (tw > 0) {
-            drawText(gg, trimmed, startX + iconSize + 4, y + (h - 9) / 2f, fg);
-        }
-    }
-
-    static void drawDropdownButton(GuiGraphics gg, int x, int y, int w, int h, @Nullable VaeIcon leftIcon, String label,
-                                   int bgColor, int borderColor, int fgColor, boolean hovered) {
-        if (w <= 2 || h <= 2) return;
-        drawControl(gg, x, y, w, h, bgColor, borderColor, hovered);
-        int iconSize = Math.min(10, Math.max(8, h - 7));
-        int textX = x + 6;
-        if (leftIcon != null) {
-            leftIcon.draw(gg, x + 5, y + (h - iconSize) / 2, iconSize, fgColor);
-            textX = x + 5 + iconSize + 4;
-        }
-        int chevronSize = 8;
-        int chevronX = x + w - chevronSize - 4;
-        int maxLabelW = Math.max(4, chevronX - textX - 3);
-        drawText(gg, trim(label, maxLabelW), textX, y + (h - 9) / 2f, fgColor);
-        if (chevronX > textX) {
-            VaeIcon.CHEVRON_DOWN.draw(gg, chevronX, y + (h - chevronSize) / 2, chevronSize,
-                    hovered ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_MUTED);
-        }
-    }
-
+    /** Crisp pixel dot indicator (no artificial neon halo). */
     static void drawStatusDot(GuiGraphics gg, int x, int y, int size, int color, boolean filled) {
         if (size < 3) return;
         if (filled) {
-            int halo = (color & 0x00FFFFFF) | 0x44000000;
-            gg.fill(x - 1, y, x + size + 1, y + size, halo);
-            gg.fill(x, y - 1, x + size, y + size + 1, halo);
-            gg.fill(x, y, x + size, y + size, color);
+            gg.fill(x, y, x + size, y + size, VaeTheme.BORDER_OUTER);
+            gg.fill(x + 1, y + 1, x + size - 1, y + size - 1, color);
+            if (size <= 4) {
+                gg.fill(x, y, x + size, y + size, color);
+            }
         } else {
-            drawBox(gg, x, y, size, size, 0, color);
+            gg.fill(x, y, x + size, y + size, VaeTheme.INSET_DARK);
+            gg.fill(x + 1, y + 1, x + size - 1, y + size - 1, VaeTheme.BG_WELL);
         }
     }
 
+    /** Recessed stone toggle trough with a tactile 3D beveled sliding latch. */
     static void drawToggleSwitch(GuiGraphics gg, int x, int y, int w, int h, boolean on, int accentColor, boolean hovered) {
         if (w < 16 || h < 10) return;
-        int trackBg = on ? ((accentColor & 0x00FFFFFF) | 0x55000000) : VaeTheme.BG_INPUT;
-        int trackBd = on ? (hovered ? brighten(accentColor, 28) : accentColor)
-                : (hovered ? VaeTheme.BORDER_HOVER : VaeTheme.BORDER_DEFAULT);
-        drawBox(gg, x, y, w, h, trackBg, trackBd);
+        drawRecessedWell(gg, x, y, w, h, on ? VaeTheme.BG_SUCCESS : VaeTheme.BG_INPUT, hovered);
         int thumbH = Math.max(6, h - 4);
-        int thumbW = Math.max(6, thumbH);
+        int thumbW = Math.max(7, thumbH + 1);
         int thumbY = y + (h - thumbH) / 2;
         int thumbX = on ? (x + w - thumbW - 2) : (x + 2);
-        int thumbFill = on ? accentColor : (hovered ? VaeTheme.TEXT_SECONDARY : VaeTheme.TEXT_MUTED);
-        gg.fill(thumbX, thumbY, thumbX + thumbW, thumbY + thumbH, thumbFill);
-    }
-
-    static void drawCheckBox(GuiGraphics gg, int x, int y, int size, boolean checked, int accentColor, boolean hovered) {
-        int bg = checked ? ((accentColor & 0x00FFFFFF) | 0x44000000) : VaeTheme.BG_INPUT;
-        int bd = checked ? accentColor : (hovered ? VaeTheme.BORDER_HOVER : VaeTheme.BORDER_DEFAULT);
-        drawBox(gg, x, y, size, size, bg, bd);
-        if (checked) {
-            VaeIcon.CHECK.draw(gg, x + 2, y + 2, Math.max(4, size - 4), accentColor);
+        if (on) {
+            drawBeveledRect(gg, thumbX, thumbY, thumbW, thumbH,
+                    VaeTheme.BORDER_OUTER, accentColor, VaeTheme.BRASS_LIGHT, VaeTheme.BRASS_DARK, accentColor);
+        } else {
+            drawBeveledRect(gg, thumbX, thumbY, thumbW, thumbH,
+                    VaeTheme.BORDER_OUTER, hovered ? VaeTheme.BG_CONTROL_HOVER : VaeTheme.BG_CONTROL,
+                    VaeTheme.BTN_LIGHT, VaeTheme.BTN_DARK, VaeTheme.BEVEL_CORNER);
         }
     }
 
+    /** Recessed stone checkbox slot with crisp centered check mark. */
+    static void drawCheckBox(GuiGraphics gg, int x, int y, int size, boolean checked, int accentColor, boolean hovered) {
+        drawRecessedWell(gg, x, y, size, size, checked ? VaeTheme.BG_SUCCESS : VaeTheme.BG_INPUT, hovered);
+        if (checked) {
+            VaeIcon.CHECK.drawCentered(gg, x + size * 0.5f, y + size * 0.5f, Math.max(4f, size - 3f), accentColor);
+        }
+    }
+
+    /** Recessed square sockets representing Iron's Spells slots. */
     static int drawSpellSlotPips(GuiGraphics gg, int x, int y, int filled, int total, int maxPips) {
         int clampedTotal = Math.max(0, total);
         int clampedFilled = Math.max(0, Math.min(filled, Math.max(clampedTotal, filled)));
         if (clampedTotal <= 0 && clampedFilled <= 0) {
-            drawBox(gg, x, y + 2, 5, 5, 0, VaeTheme.BORDER_SUBTLE);
-            return 7;
+            drawRecessedWell(gg, x, y + 1, 6, 6, VaeTheme.BG_INPUT, false);
+            return 8;
         }
         if (clampedTotal <= maxPips) {
             int cx = x;
             for (int i = 0; i < clampedTotal; i++) {
                 boolean has = i < clampedFilled;
-                drawBox(gg, cx, y + 2, 5, 5,
-                        has ? VaeTheme.ACCENT_PURPLE : 0,
-                        has ? VaeTheme.BORDER_MAGIC : VaeTheme.BORDER_DEFAULT);
-                cx += 7;
+                drawRecessedWell(gg, cx, y + 1, 6, 6, has ? VaeTheme.BG_PURPLE : VaeTheme.BG_INPUT, false);
+                if (has) {
+                    gg.fill(cx + 2, y + 3, cx + 4, y + 5, VaeTheme.ACCENT_PURPLE);
+                }
+                cx += 8;
             }
             return cx - x;
         }
-        return drawIconTextBadge(gg, x, y - 2, VaeIcon.LINK, clampedFilled + "/" + clampedTotal,
-                clampedFilled > 0 ? VaeTheme.ACCENT_PURPLE : VaeTheme.TEXT_MUTED);
+        String label = clampedFilled + "/" + clampedTotal;
+        drawText(gg, label, x, y, clampedFilled > 0 ? VaeTheme.ACCENT_PURPLE : VaeTheme.TEXT_MUTED);
+        return textWidth(label);
     }
 
     static void drawStrikethrough(GuiGraphics gg, int x, int y, int width, int color) {
@@ -273,28 +474,31 @@ public final class VaeDrawHelper {
         gg.fill(x, y + 4, x + width, y + 5, color);
     }
 
+    /** Carved stone groove slider with forged-brass fill and chunky 3D pixel handle. */
     public static void drawSlider(GuiGraphics gg, int x, int y, int w, int h, double ratio, int fillColor, boolean warn) {
         if (w < 14) return;
         double clamped = Math.max(0.0, Math.min(1.0, ratio));
         int midY = y + h / 2;
-        drawBox(gg, x, midY - 2, w, 4, VaeTheme.BG_INPUT, VaeTheme.BORDER_SUBTLE);
+        drawRecessedWell(gg, x, midY - 2, w, 5, VaeTheme.BG_INPUT, false);
         int fillW = (int) Math.round(clamped * (w - 2));
         int col = warn ? VaeTheme.ACCENT_GOLD : fillColor;
         if (fillW > 0) {
-            gg.fill(x + 1, midY - 1, x + 1 + fillW, midY + 1, col);
+            gg.fill(x + 1, midY - 1, x + 1 + fillW, midY + 2, col);
+            gg.fill(x + 1, midY - 1, x + 1 + fillW, midY, brighten(col, 28));
         }
-        int knobX = x + (int) Math.round(clamped * (w - 6));
-        drawBox(gg, knobX, midY - 4, 6, 8, VaeTheme.BG_FLOATING, col);
-    }
-
-    public static void drawScrollbar(GuiGraphics gg, int x, int y, int h, int scrollOffset, int visibleCount, int totalCount) {
-        if (totalCount <= visibleCount || h < 12) return;
-        gg.fill(x, y, x + 2, y + h, VaeTheme.BORDER_SUBTLE);
-        int maxScroll = Math.max(1, totalCount - visibleCount);
-        int thumbH = Math.max(16, (int) ((double) visibleCount / totalCount * h));
-        int track = Math.max(1, h - thumbH);
-        int thumbY = y + (int) ((double) Math.min(scrollOffset, maxScroll) / maxScroll * track);
-        gg.fill(x, thumbY, x + 2, thumbY + thumbH, VaeTheme.TEXT_MUTED);
+        int knobW = 7;
+        int knobH = 11;
+        int knobX = x + (int) Math.round(clamped * (w - knobW));
+        int knobY = midY - knobH / 2;
+        drawBeveledRect(gg, knobX, knobY, knobW, knobH,
+                VaeTheme.BORDER_OUTER,
+                warn ? VaeTheme.BRASS_FILL : VaeTheme.BG_CONTROL_HOVER,
+                warn ? VaeTheme.BRASS_LIGHT : VaeTheme.BTN_HOVER_LIGHT,
+                warn ? VaeTheme.BRASS_DARK : VaeTheme.BTN_DARK,
+                VaeTheme.BEVEL_CORNER);
+        // Tiny center grip pixel on the slider knob
+        gg.fill(knobX + 3, knobY + 3, knobX + 4, knobY + knobH - 3,
+                warn ? VaeTheme.TEXT_DARK : VaeTheme.BRASS_BORDER);
     }
 
     public static void drawToast(GuiGraphics gg, int screenW, int screenH, String toast) {
@@ -305,12 +509,12 @@ public final class VaeDrawHelper {
         int y = screenH - 34;
         gg.pose().pushPose();
         gg.pose().translate(0, 0, 350);
-        drawBox(gg, x, y, w, 20, VaeTheme.BG_FLOATING, VaeTheme.BORDER_ACCENT);
-        drawText(gg, txt, x + 11, y + 6, VaeTheme.TEXT_PRIMARY);
+        drawFloatingFrame(gg, x, y, w, 20);
+        drawShadowText(gg, txt, x + 11, y + 6, VaeTheme.TEXT_PRIMARY);
         gg.pose().popPose();
     }
 
-    /** Renders a smooth anti-aliased multi-line tooltip card cleanly clamped inside virtual screen bounds. */
+    /** Renders a crisp dark-deepslate tooltip card clamped inside virtual screen bounds. */
     public static void drawSmoothTooltip(GuiGraphics gg, List<String> lines, int mouseX, int mouseY, int screenW, int screenH) {
         if (lines == null || lines.isEmpty()) return;
         int pad = 6;
@@ -331,7 +535,7 @@ public final class VaeDrawHelper {
 
         gg.pose().pushPose();
         gg.pose().translate(0, 0, 400);
-        drawBox(gg, tx, ty, boxW, boxH, VaeTheme.BG_FLOATING, VaeTheme.BORDER_DEFAULT);
+        drawFloatingFrame(gg, tx, ty, boxW, boxH);
         int ly = ty + pad;
         for (int i = 0; i < visibleLines; i++) {
             drawText(gg, i == visibleLines - 1 && visibleLines < wrapped.size() ? "…" : wrapped.get(i),

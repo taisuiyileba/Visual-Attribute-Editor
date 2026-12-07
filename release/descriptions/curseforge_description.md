@@ -42,5 +42,5 @@ All integrations are optional and require no hard dependencies:
 
 - **Singleplayer**: Enabled by default even when cheats are disabled (configurable in `vae-common.toml`).
 - **Multiplayer**: Required on **both client and server**. Editing requires Operator permission (level 2 by default), and saved rules synchronize automatically to all clients.
-- **Language**: The in-game UI in `v1.0.0` is currently available in Simplified Chinese.
+- **Language**: The in-game UI is currently available in Simplified Chinese.
 - **License**: Released under the **MIT License**. Free to include in modpacks.

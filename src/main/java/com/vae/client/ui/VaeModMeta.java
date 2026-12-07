@@ -72,7 +72,7 @@ final class VaeModMeta {
         if (includeAll) {
             out.add(new SearchableDropdownOverlay.Option(
                     "", allLabel, "", total > 0 ? String.valueOf(total) : "",
-                    VaeTheme.ACCENT_BLUE, "全部 all 模组"));
+                    VaeTheme.BRASS_TEXT, "全部 all 模组"));
         }
         List<String> keys = new ArrayList<>(counts.keySet());
         keys.sort(Comparator
@@ -90,7 +90,7 @@ final class VaeModMeta {
             int cnt = counts.getOrDefault(ns, 0);
             int accent = switch (ns.toLowerCase(Locale.ROOT)) {
                 case "irons_spellbooks" -> VaeTheme.ACCENT_PURPLE;
-                case "slashblade" -> VaeTheme.ACCENT_CYAN;
+                case "slashblade" -> VaeTheme.ACCENT_COPPER;
                 case "minecraft" -> VaeTheme.ACCENT_GREEN;
                 default -> VaeTheme.TEXT_MUTED;
             };

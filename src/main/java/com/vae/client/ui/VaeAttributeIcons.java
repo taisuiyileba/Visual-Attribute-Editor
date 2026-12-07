@@ -38,6 +38,8 @@ final class VaeAttributeIcons {
     private static final ResourceLocation EFF_JUMP = mobEffect("jump_boost");
     private static final ResourceLocation EFF_SLOW_FALL = mobEffect("slow_falling");
     private static final ResourceLocation PARTICLE_CRIT = ResourceLocation.fromNamespaceAndPath("minecraft", "textures/particle/critical_hit.png");
+    private static final ResourceLocation TEX_BACKPACK = ResourceLocation.fromNamespaceAndPath("vae", "textures/gui/backpack.png");
+    private static final ResourceLocation TEX_DPS = vaeAttr("dps");
 
     private static final Map<String, IconSpec> ATTR_ICONS = new HashMap<>();
     private static final Map<String, IconSpec> NBT_ICONS = new HashMap<>();
@@ -51,6 +53,10 @@ final class VaeAttributeIcons {
         return ResourceLocation.fromNamespaceAndPath("minecraft", "textures/mob_effect/" + name + ".png");
     }
 
+    private static ResourceLocation vaeAttr(String name) {
+        return ResourceLocation.fromNamespaceAndPath("vae", "textures/gui/attr/" + name + ".png");
+    }
+
     private static void ensureInit() {
         if (initialized) return;
         initialized = true;
@@ -60,19 +66,19 @@ final class VaeAttributeIcons {
 
         // ===== Vanilla 1.20.1 Core Attributes =====
         putAttrItem("minecraft:generic.attack_damage", Items.IRON_SWORD);
-        putAttrVector("minecraft:generic.attack_speed", VaeIcon.BOLT, VaeTheme.ACCENT_GOLD);
+        putAttrTexture("minecraft:generic.attack_speed", vaeAttr("attack_speed"), 16, 16);
         putAttrItem("minecraft:generic.attack_knockback", Items.PISTON);
         putAttrUnique("minecraft:generic.max_health", "hud:heart", IconSpec.hudHeart());
         putAttrUnique("minecraft:generic.armor", "hud:armor", IconSpec.hudArmor());
         putAttrItem("minecraft:generic.armor_toughness", Items.NETHERITE_CHESTPLATE);
-        putAttrItem("minecraft:generic.knockback_resistance", Items.SHIELD);
+        putAttrTexture("minecraft:generic.knockback_resistance", vaeAttr("knockback_resistance"), 16, 16);
         putAttrTexture("minecraft:generic.movement_speed", EFF_SPEED, 18, 18);
         putAttrItem("minecraft:generic.flying_speed", Items.ELYTRA);
         putAttrTexture("minecraft:generic.luck", EFF_LUCK, 18, 18);
 
         // ===== Forge 1.20.1 Built-in Attributes =====
-        putAttrItem("forge:entity_reach", Items.TRIDENT);
-        putAttrItem("forge:block_reach", Items.SPYGLASS);
+        putAttrTexture("forge:entity_reach", vaeAttr("entity_reach"), 16, 16);
+        putAttrTexture("forge:block_reach", vaeAttr("block_reach"), 16, 16);
         putAttrTexture("forge:swim_speed", EFF_DOLPHIN, 18, 18);
         putAttrTexture("forge:step_height_addition", EFF_JUMP, 18, 18);
         putAttrTexture("forge:entity_gravity", EFF_SLOW_FALL, 18, 18);
@@ -81,11 +87,14 @@ final class VaeAttributeIcons {
         if (!putAttrModItem("irons_spellbooks:max_mana", "irons_spellbooks:mana_upgrade_orb")) {
             putAttrItem("irons_spellbooks:max_mana", Items.HEART_OF_THE_SEA);
         }
+        putAttrTexture("irons_spellbooks:mana_regen", vaeAttr("mana_regen"), 16, 16);
         if (!putAttrModItem("irons_spellbooks:spell_power", "irons_spellbooks:arcane_essence")) {
             putAttrItem("irons_spellbooks:spell_power", Items.ENCHANTED_BOOK);
         }
         putAttrItem("irons_spellbooks:cooldown_reduction", Items.CLOCK);
+        putAttrTexture("irons_spellbooks:cast_time_reduction", vaeAttr("cast_time_reduction"), 16, 16);
         putAttrTexture("irons_spellbooks:spell_resistance", EFF_RESISTANCE, 18, 18);
+        putAttrTexture("irons_spellbooks:summon_damage", vaeAttr("summon_damage"), 16, 16);
 
         // ===== Iron's Spells 9 School Spell Powers (Scroll Forge Focus Catalyst Items) =====
         // School magic resistances (*_magic_resist) deliberately have NO icon to avoid colliding with spell powers.
@@ -102,14 +111,15 @@ final class VaeAttributeIcons {
 
         // ===== Apothic Attributes (AttributesLib) High-Recognition Stats =====
         putAttrTexture("attributeslib:crit_chance", PARTICLE_CRIT, 8, 8);
-        putAttrItem("attributeslib:armor_pierce", Items.IRON_AXE);
+        putAttrTexture("attributeslib:armor_pierce", vaeAttr("armor_pierce"), 16, 16);
+        putAttrTexture("attributeslib:armor_shred", vaeAttr("armor_shred"), 16, 16);
         putAttrTexture("attributeslib:life_steal", EFF_REGEN, 18, 18);
         putAttrTexture("attributeslib:current_hp_damage", EFF_HARM, 18, 18);
         putAttrItem("attributeslib:dodge_chance", Items.FEATHER);
         putAttrTexture("attributeslib:healing_received", EFF_HEAL, 18, 18);
         putAttrTexture("attributeslib:mining_speed", EFF_HASTE, 18, 18);
         putAttrItem("attributeslib:arrow_damage", Items.ARROW);
-        putAttrItem("attributeslib:draw_speed", Items.BOW);
+        putAttrTexture("attributeslib:draw_speed", vaeAttr("draw_speed"), 16, 16);
         putAttrItem("attributeslib:experience_gained", Items.EXPERIENCE_BOTTLE);
 
         // ===== Curated NBT Properties (Strictly Unique) =====
@@ -183,6 +193,20 @@ final class VaeAttributeIcons {
         if (spec == null) return false;
         spec.draw(gg, x, y, size);
         return true;
+    }
+
+    /** Draws our 16x16 crossed-swords DPS pixel icon. */
+    static void drawDpsIcon(GuiGraphics gg, int x, int y, int size) {
+        RenderSystem.enableBlend();
+        RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+        gg.blit(TEX_DPS, x, y, size, size, 0, 0, 16, 16, 16, 16);
+    }
+
+    /** Draws our 16x16 adventurer leather backpack pixel icon. */
+    static void drawBackpackIcon(GuiGraphics gg, int x, int y, int size) {
+        RenderSystem.enableBlend();
+        RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+        gg.blit(TEX_BACKPACK, x, y, size, size, 0, 0, 16, 16, 16, 16);
     }
 
     private enum Kind { ITEM, TEXTURE, HUD_HEART, HUD_ARMOR, VECTOR }

@@ -256,10 +256,10 @@ public class BatchWizardScreen extends ScaledVaeScreen {
         previewSearchBox = null;
         ruleNameInput = null;
 
-        int cy = winY + 51;
+        int cy = winY + 53;
         if (step == 1) {
             if (advancedFiltersOpen) {
-                int advY = cy + 165;
+                int advY = cy + 166;
                 int minX = winX + 276;
                 int numW = Math.min(72, Math.max(46, (winX + winW - 12 - minX - 24) / 2));
                 if (advY + 42 < winY + winH - 28) {
@@ -448,14 +448,13 @@ public class BatchWizardScreen extends ScaledVaeScreen {
         int bodyMx = dropdown.isOpen() ? -1 : mx;
         int bodyMy = dropdown.isOpen() ? -1 : my;
 
-        VaeDrawHelper.drawBox(gg, winX, winY, winW, winH, VaeTheme.BG_WINDOW, VaeTheme.BORDER_DEFAULT);
-        gg.fill(winX + 1, winY + 1, winX + winW - 1, winY + 22, VaeTheme.BG_HEADER);
-        VaeDrawHelper.drawWindowHeader(gg, winX, winY, winW, "批量编辑", VaeIcon.LAYERS);
+        VaeDrawHelper.drawWindowFrame(gg, winX, winY, winW, winH);
+        VaeDrawHelper.drawWindowHeader(gg, winX, winY, winW, "批量修改", VaeIcon.LAYERS);
         closeBtnX = winX + winW - 26;
-        closeBtnY = winY + 4;
+        closeBtnY = winY + 5;
         boolean closeHov = VaeDrawHelper.hit(bodyMx, bodyMy, closeBtnX, closeBtnY, 20, 15);
         VaeDrawHelper.drawIconButton(gg, closeBtnX, closeBtnY, 20, 15, VaeIcon.CLOSE, 10,
-                VaeTheme.BG_CONTROL, VaeTheme.BORDER_SUBTLE, VaeTheme.TEXT_SECONDARY, closeHov);
+                VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_SECONDARY, closeHov, true);
         if (closeHov) tip.add("关闭 (Esc)");
 
         String[] stepTitles = {"1. 范围", "2. 规则", "3. 预览", "4. 应用"};
@@ -464,17 +463,16 @@ public class BatchWizardScreen extends ScaledVaeScreen {
             int sx = winX + 10 + i * (sw + 3);
             boolean active = (step == i + 1);
             boolean done = (step > i + 1);
-            int sy = winY + 27;
+            int sy = winY + 29;
             boolean stepHov = VaeDrawHelper.hit(bodyMx, bodyMy, sx, sy, sw, 18);
-            VaeDrawHelper.drawControl(gg, sx, sy, sw, 18,
-                    active ? VaeTheme.BG_CARD_SELECTED : VaeTheme.BG_CARD,
-                    active ? VaeTheme.BORDER_ACCENT : VaeTheme.BORDER_SUBTLE, stepHov);
-            if (done) VaeIcon.CHECK.draw(gg, sx + 5, sy + 4, 9, VaeTheme.ACCENT_GREEN);
-            VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(stepTitles[i], sw - (done ? 20 : 12)),
-                    sx + (done ? 17 : 8), sy + 5, active ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY);
+            VaeDrawHelper.drawButtonSurface(gg, sx, sy, sw, 18,
+                    active ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE, stepHov, true);
+            if (done) VaeIcon.CHECK.drawCentered(gg, sx + 10f, sy + 9f, 9f, VaeTheme.ACCENT_GREEN);
+            VaeDrawHelper.drawShadowText(gg, VaeDrawHelper.trim(stepTitles[i], sw - (done ? 20 : 12)),
+                    sx + (done ? 17 : 8), VaeDrawHelper.centeredTextY(sy, 18), active ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY);
         }
 
-        int cy = winY + 51;
+        int cy = winY + 53;
         switch (step) {
             case 1 -> renderStep1(gg, cy, bodyMx, bodyMy, tip);
             case 2 -> renderStep2(gg, cy, bodyMx, bodyMy, tip);
@@ -486,32 +484,32 @@ public class BatchWizardScreen extends ScaledVaeScreen {
         if (step == 3 && previewSearchBox != null && !previewSearchBox.getValue().isEmpty()) {
             int clrX = previewSearchX + previewSearchW - 17;
             boolean clrHov = VaeDrawHelper.hit(bodyMx, bodyMy, clrX, previewSearchY + 1, 15, 15);
-            VaeIcon.CLOSE.draw(gg, clrX + 3, previewSearchY + 4, 9, clrHov ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_MUTED);
+            VaeIcon.CLOSE.drawCentered(gg, clrX + 7.5f, previewSearchY + 8.5f, 9f, clrHov ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_MUTED);
             if (clrHov) tip.add("清空筛选");
         }
 
         int fy = winY + winH - 27;
-        gg.fill(winX + 1, fy - 4, winX + winW - 1, winY + winH - 1, VaeTheme.BG_HEADER);
-        gg.fill(winX + 1, fy - 4, winX + winW - 1, fy - 3, VaeTheme.BORDER_SUBTLE);
+        VaeDrawHelper.drawGrooveH(gg, winX + 2, fy - 6, winW - 4);
+        gg.fill(winX + 2, fy - 4, winX + winW - 2, winY + winH - 2, VaeTheme.BG_HEADER);
         int matched = effectiveMatchedCount();
-        int mBadgeW = VaeDrawHelper.drawIconTextBadge(gg, winX + 10, fy + 3, VaeIcon.LAYERS,
-                String.valueOf(matched), matched > 0 ? VaeTheme.ACCENT_GREEN : VaeTheme.ACCENT_GOLD);
-        if (VaeDrawHelper.hit(bodyMx, bodyMy, winX + 10, fy + 3, mBadgeW, 12)) {
+        int matchCol = matched > 0 ? VaeTheme.ACCENT_GREEN : VaeTheme.ACCENT_GOLD;
+        VaeIcon.LAYERS.drawCentered(gg, winX + 17f, fy + 9.5f, 10f, matchCol);
+        String matchNum = String.valueOf(matched);
+        VaeDrawHelper.drawText(gg, matchNum, winX + 25, VaeDrawHelper.centeredTextY(fy, 19), matchCol);
+        if (VaeDrawHelper.hit(bodyMx, bodyMy, winX + 10, fy, 20 + VaeDrawHelper.textWidth(matchNum), 19)) {
             tip.add("预计命中 " + matched + " 件物品");
         }
 
         if (step > 1) {
-            VaeDrawHelper.drawIconLabelButton(gg, winX + winW - 154, fy, 64, 19, VaeIcon.CHEVRON_LEFT, "上一步",
-                    VaeTheme.BG_CONTROL, VaeTheme.BORDER_SUBTLE, VaeTheme.TEXT_PRIMARY,
-                    VaeDrawHelper.hit(bodyMx, bodyMy, winX + winW - 154, fy, 64, 19));
+            VaeDrawHelper.drawIconLabelButton(gg, winX + winW - 158, fy, 64, 19, VaeIcon.CHEVRON_LEFT, "上一步",
+                    VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_PRIMARY,
+                    VaeDrawHelper.hit(bodyMx, bodyMy, winX + winW - 158, fy, 64, 19), true);
         }
         String nextLbl = step < 4 ? "下一步" : "应用";
-        VaeDrawHelper.drawIconLabelButton(gg, winX + winW - 84, fy, 74, 19,
+        VaeDrawHelper.drawIconLabelButton(gg, winX + winW - 88, fy, 78, 19,
                 step < 4 ? VaeIcon.CHEVRON_RIGHT : VaeIcon.CHECK, nextLbl,
-                step == 4 ? VaeTheme.ACCENT_GREEN : VaeTheme.ACCENT_BLUE,
-                step == 4 ? VaeTheme.ACCENT_GREEN : VaeTheme.BORDER_ACCENT,
-                VaeTheme.TEXT_DARK,
-                VaeDrawHelper.hit(bodyMx, bodyMy, winX + winW - 84, fy, 74, 19));
+                VaeDrawHelper.ButtonTone.BRASS, VaeTheme.TEXT_DARK,
+                VaeDrawHelper.hit(bodyMx, bodyMy, winX + winW - 88, fy, 78, 19), true);
 
         if (dropdown.isOpen()) {
             dropdown.render(this, gg, mx, my, partialTick);
@@ -523,25 +521,25 @@ public class BatchWizardScreen extends ScaledVaeScreen {
     }
 
     private void renderStep1(GuiGraphics gg, int y, int mx, int my, List<String> tip) {
-        VaeIcon.BOLT.draw(gg, winX + 12, y, 10, VaeTheme.ACCENT_GOLD);
-        VaeDrawHelper.drawText(gg, "快捷模板", winX + 25, y, VaeTheme.ACCENT_GOLD);
+        VaeIcon.BOLT.drawCentered(gg, winX + 17f, y + 5f, 10f, VaeTheme.BRASS_TEXT);
+        VaeDrawHelper.drawText(gg, "快捷方案", winX + 25, y, VaeTheme.BRASS_TEXT);
         String[][] quickTpls = {
-                {"tpl_swords_15", "所有剑伤害×1.5"},
-                {"tpl_armor_hp", "全护甲+4生命"},
-                {"tpl_tools_dur", "武器工具耐久×2"}
+                {"tpl_swords_15", "剑伤害 ×1.5"},
+                {"tpl_armor_hp", "护甲 +4生命"},
+                {"tpl_tools_dur", "工具耐久 ×2"}
         };
         int qx = winX + 12;
         int qy = y + 12;
         for (String[] t : quickTpls) {
             int qw = VaeDrawHelper.textWidth(t[1]) + 16;
             if (qx + qw > winX + winW - 12) break;
-            addHitBtn(gg, mx, my, t[0], qx, qy, qw, 17, t[1], VaeTheme.BG_SUCCESS, VaeTheme.ACCENT_GREEN, VaeTheme.ACCENT_GREEN);
-            if (VaeDrawHelper.hit(mx, my, qx, qy, qw, 17)) tip.add("一键套用并跳转预览");
+            addHitBtn(gg, mx, my, t[0], qx, qy, qw, 18, t[1], VaeDrawHelper.ButtonTone.SUCCESS, VaeTheme.ACCENT_GREEN);
+            if (VaeDrawHelper.hit(mx, my, qx, qy, qw, 18)) tip.add("一键套用并跳转预览");
             qx += qw + 5;
         }
 
-        int catTitleY = y + 35;
-        VaeIcon.FILTER.draw(gg, winX + 12, catTitleY, 10, VaeTheme.ACCENT_BLUE);
+        int catTitleY = y + 36;
+        VaeIcon.FILTER.drawCentered(gg, winX + 17f, catTitleY + 5f, 10f, VaeTheme.BRASS_TEXT);
         VaeDrawHelper.drawText(gg, "装备类型", winX + 25, catTitleY, VaeTheme.TEXT_PRIMARY);
         String[][] cats = {
                 {ItemClassifier.CAT_MELEE_ALL, "全部近战"},
@@ -565,14 +563,13 @@ public class BatchWizardScreen extends ScaledVaeScreen {
             boolean hov = VaeDrawHelper.hit(mx, my, cx, cy, cw, 17);
             VaeDrawHelper.drawIconLabelButton(gg, cx, cy, cw, 17,
                     sel ? VaeIcon.CHECK : null, cats[i][1],
-                    sel ? VaeTheme.BG_CARD_SELECTED : VaeTheme.BG_CARD,
-                    sel ? VaeTheme.BORDER_ACCENT : VaeTheme.BORDER_SUBTLE,
-                    sel ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY, hov);
+                    sel ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
+                    sel ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY, hov, true);
             stepHits.add(new HitBox("cat:" + cats[i][0], cx, cy, cw, 17));
         }
 
         int modY = catTitleY + 76;
-        VaeIcon.LIBRARY.draw(gg, winX + 12, modY, 10, VaeTheme.ACCENT_BLUE);
+        VaeIcon.LIBRARY.drawCentered(gg, winX + 17f, modY + 5f, 10f, VaeTheme.BRASS_TEXT);
         VaeDrawHelper.drawText(gg, "来源模组", winX + 25, modY, VaeTheme.TEXT_PRIMARY);
         int halfW = (winW - 30) / 2;
         boolean hasMod = !selectedMod.isEmpty();
@@ -581,15 +578,14 @@ public class BatchWizardScreen extends ScaledVaeScreen {
         modBtnBox = new HitBox("mod_pick", winX + 12, modY + 12, modActualW, 18);
         boolean modHov = VaeDrawHelper.hit(mx, my, modBtnBox.x, modBtnBox.y, modBtnBox.w, modBtnBox.h);
         VaeDrawHelper.drawDropdownButton(gg, modBtnBox.x, modBtnBox.y, modBtnBox.w, modBtnBox.h, null, modText,
-                hasMod ? VaeTheme.BG_CARD_SELECTED : VaeTheme.BG_CONTROL,
-                hasMod ? VaeTheme.BORDER_ACCENT : VaeTheme.BORDER_DEFAULT, VaeTheme.TEXT_PRIMARY, modHov);
+                hasMod ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_PRIMARY, modHov, true);
         stepHits.add(modBtnBox);
-        if (modHov) tip.add("按来源模组限定范围");
+        if (modHov) tip.add("限定来源模组（右键清空）");
         if (hasMod) {
             int clrX = winX + 12 + modActualW + 2;
             boolean clrHov = VaeDrawHelper.hit(mx, my, clrX, modY + 12, 18, 18);
             VaeDrawHelper.drawIconButton(gg, clrX, modY + 12, 18, 18, VaeIcon.CLOSE, 9,
-                    VaeTheme.BG_CONTROL, VaeTheme.BORDER_SUBTLE, VaeTheme.TEXT_SECONDARY, clrHov);
+                    VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_SECONDARY, clrHov, true);
             stepHits.add(new HitBox("mod_clear", clrX, modY + 12, 18, 18));
             if (clrHov) tip.add("清空模组筛选");
         }
@@ -597,30 +593,29 @@ public class BatchWizardScreen extends ScaledVaeScreen {
         int allX = winX + 18 + halfW;
         boolean allOn = draft.selector.matchAllItems;
         boolean allHov = VaeDrawHelper.hit(mx, my, allX, modY + 12, halfW, 18);
-        VaeDrawHelper.drawControl(gg, allX, modY + 12, halfW, 18,
-                allOn ? VaeTheme.BG_WARNING : VaeTheme.BG_CONTROL,
-                allOn ? VaeTheme.ACCENT_GOLD : VaeTheme.BORDER_SUBTLE, allHov);
-        VaeIcon.GLOBE.draw(gg, allX + 6, modY + 16, 10, allOn ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_SECONDARY);
-        VaeDrawHelper.drawText(gg, "全部物品", allX + 20, modY + 17, allOn ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_SECONDARY);
+        VaeDrawHelper.drawButtonSurface(gg, allX, modY + 12, halfW, 18,
+                allOn ? VaeDrawHelper.ButtonTone.WARNING : VaeDrawHelper.ButtonTone.STONE, allHov, true);
+        VaeIcon.GLOBE.drawCentered(gg, allX + 11f, modY + 21f, 10f, allOn ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_SECONDARY);
+        VaeDrawHelper.drawShadowText(gg, "全部物品", allX + 20, VaeDrawHelper.centeredTextY(modY + 12, 18), allOn ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_SECONDARY);
         VaeDrawHelper.drawToggleSwitch(gg, allX + halfW - 30, modY + 15, 24, 12, allOn, VaeTheme.ACCENT_GOLD, allHov);
         stepHits.add(new HitBox("match_all", allX, modY + 12, halfW, 18));
-        if (allHov) tip.add(allOn ? "忽略上方分类，匹配全游戏所有物品" : "开启后将忽略分类，匹配全部物品");
+        if (allHov) tip.add(allOn ? "忽略上方分类，匹配全部物品" : "开启后忽略分类，匹配全部物品");
 
         int advToggleY = modY + 35;
         boolean hasAdv = !draft.selector.tags.isEmpty()
                 || (draft.selector.requiredAttributeId != null && !draft.selector.requiredAttributeId.isBlank());
         boolean advHov = VaeDrawHelper.hit(mx, my, winX + 12, advToggleY, winW - 24, 16);
-        VaeDrawHelper.drawControl(gg, winX + 12, advToggleY, winW - 24, 16,
-                hasAdv ? VaeTheme.BG_CARD_SELECTED : VaeTheme.BG_HEADER,
-                hasAdv ? VaeTheme.BORDER_ACCENT : VaeTheme.BORDER_SUBTLE, advHov);
-        (advancedFiltersOpen ? VaeIcon.CHEVRON_DOWN : VaeIcon.CHEVRON_RIGHT).draw(gg, winX + 17, advToggleY + 4, 8,
-                hasAdv ? VaeTheme.ACCENT_CYAN : VaeTheme.TEXT_MUTED);
-        VaeDrawHelper.drawText(gg, "进阶筛选", winX + 28, advToggleY + 4, hasAdv ? VaeTheme.ACCENT_CYAN : VaeTheme.TEXT_MUTED);
+        VaeDrawHelper.drawButtonSurface(gg, winX + 12, advToggleY, winW - 24, 16,
+                hasAdv ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE, advHov, true);
+        (advancedFiltersOpen ? VaeIcon.CHEVRON_DOWN : VaeIcon.CHEVRON_RIGHT).drawCentered(gg, winX + 21f, advToggleY + 8f, 8f,
+                hasAdv ? VaeTheme.BRASS_TEXT : VaeTheme.TEXT_MUTED);
+        VaeDrawHelper.drawText(gg, "进阶筛选", winX + 28, VaeDrawHelper.centeredTextY(advToggleY, 16),
+                hasAdv ? VaeTheme.BRASS_TEXT : VaeTheme.TEXT_MUTED);
         if (hasAdv) {
-            VaeDrawHelper.drawStatusDot(gg, winX + 28 + VaeDrawHelper.textWidth("进阶筛选") + 6, advToggleY + 6, 4, VaeTheme.ACCENT_CYAN, true);
+            VaeDrawHelper.drawStatusDot(gg, winX + 28 + VaeDrawHelper.textWidth("进阶筛选") + 6, advToggleY + 6, 4, VaeTheme.BRASS_TEXT, true);
         }
         stepHits.add(new HitBox("toggle_adv", winX + 12, advToggleY, winW - 24, 16));
-        if (advHov) tip.add("按自带属性区间或物品 Tag 进一步过滤");
+        if (advHov) tip.add("按自带属性数值范围或物品 Tag 过滤");
 
         if (advancedFiltersOpen && attrMinInput != null) {
             int row1Y = advToggleY + 19;
@@ -632,14 +627,13 @@ public class BatchWizardScreen extends ScaledVaeScreen {
                     : "不限属性";
             boolean reqHov = VaeDrawHelper.hit(mx, my, winX + 70, row1Y, reqW, 16);
             VaeDrawHelper.drawDropdownButton(gg, winX + 70, row1Y, reqW, 16, null, reqAttr,
-                    hasReq ? VaeTheme.BG_CARD_SELECTED : VaeTheme.BG_CONTROL,
-                    hasReq ? VaeTheme.BORDER_ACCENT : VaeTheme.BORDER_SUBTLE, VaeTheme.TEXT_PRIMARY, reqHov);
+                    hasReq ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_PRIMARY, reqHov, true);
             stepHits.add(new HitBox("pick_req_attr", winX + 70, row1Y, reqW, 16));
             if (hasReq) {
                 int clrX = winX + 70 + reqW + 2;
                 boolean clrHov = VaeDrawHelper.hit(mx, my, clrX, row1Y, 18, 16);
                 VaeDrawHelper.drawIconButton(gg, clrX, row1Y, 18, 16, VaeIcon.CLOSE, 8,
-                        VaeTheme.BG_CONTROL, VaeTheme.BORDER_SUBTLE, VaeTheme.TEXT_SECONDARY, clrHov);
+                        VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_SECONDARY, clrHov, true);
                 stepHits.add(new HitBox("clear_req_attr", clrX, row1Y, 18, 16));
                 if (clrHov) tip.add("清空属性限定");
             }
@@ -653,7 +647,7 @@ public class BatchWizardScreen extends ScaledVaeScreen {
         int ctrlX = winX + 86;
         int ctrlW = winW - 98;
 
-        VaeDrawHelper.drawText(gg, "操作方式", winX + 12, y + 4, VaeTheme.TEXT_PRIMARY);
+        VaeDrawHelper.drawText(gg, "操作", winX + 12, y + 4, VaeTheme.TEXT_PRIMARY);
         BatchAction.ActionType[] types = BatchAction.ActionType.values();
         int cols = 4;
         int btnW = (ctrlW - (cols - 1) * 4) / cols;
@@ -663,49 +657,49 @@ public class BatchWizardScreen extends ScaledVaeScreen {
             int by = y + (i / cols) * 20;
             boolean sel = action.type == t;
             addHitBtn(gg, mx, my, "atype:" + t.name(), bx, by, btnW, 17, t.getDisplayName(),
-                    sel ? VaeTheme.BG_CARD_SELECTED : VaeTheme.BG_CARD,
-                    sel ? VaeTheme.BORDER_ACCENT : VaeTheme.BORDER_SUBTLE,
+                    sel ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
                     sel ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY);
         }
 
         boolean isNbt = isNbtAction();
         int targetY = y + 46;
         if (!isNbt) {
-            VaeDrawHelper.drawText(gg, "目标属性", winX + 12, targetY + 4, VaeTheme.TEXT_PRIMARY);
+            VaeDrawHelper.drawText(gg, "属性", winX + 12, targetY + 4, VaeTheme.TEXT_PRIMARY);
             String attrLabel = "*".equals(action.attributeId) ? "全部已有属性 (*)"
                     : AttributeSemanticRegistry.getInstance().getLocalizedName(action.attributeId);
             int attrW = Math.min(260, ctrlW);
             boolean attrHov = VaeDrawHelper.hit(mx, my, ctrlX, targetY, attrW, 18);
-            VaeDrawHelper.drawControl(gg, ctrlX, targetY, attrW, 18, VaeTheme.BG_CONTROL, VaeTheme.ACCENT_GREEN, attrHov);
+            VaeDrawHelper.drawButtonSurface(gg, ctrlX, targetY, attrW, 18, VaeDrawHelper.ButtonTone.STONE, attrHov, true);
             boolean drewAttrIcon = !"*".equals(action.attributeId)
                     && VaeAttributeIcons.drawAttributeIcon(gg, action.attributeId, ctrlX + 5, targetY + 3, 12);
             int lblX = drewAttrIcon ? ctrlX + 21 : ctrlX + 7;
-            VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(attrLabel, attrW - (lblX - ctrlX) - 18), lblX, targetY + 4, VaeTheme.TEXT_PRIMARY);
-            VaeIcon.CHEVRON_DOWN.draw(gg, ctrlX + attrW - 13, targetY + 5, 8, VaeTheme.TEXT_MUTED);
+            VaeDrawHelper.drawShadowText(gg, VaeDrawHelper.trim(attrLabel, attrW - (lblX - ctrlX) - 18), lblX, VaeDrawHelper.centeredTextY(targetY, 18), VaeTheme.TEXT_PRIMARY);
+            VaeIcon.CHEVRON_DOWN.drawCentered(gg, ctrlX + attrW - 8f, targetY + 9f, 8f, attrHov ? VaeTheme.BRASS_TEXT : VaeTheme.TEXT_MUTED);
             stepHits.add(new HitBox("pick_attr", ctrlX, targetY, attrW, 18));
-            if (attrHov) tip.add("点击更换目标属性");
+            if (attrHov) tip.add("更换目标属性");
 
-            VaeDrawHelper.drawText(gg, "生效槽位", winX + 12, targetY + 28, VaeTheme.TEXT_PRIMARY);
+            VaeDrawHelper.drawText(gg, "位置", winX + 12, targetY + 28, VaeTheme.TEXT_PRIMARY);
             boolean autoSlot = SlotTarget.AUTO.equalsIgnoreCase(action.slotFilter);
-            String slotLbl = autoSlot ? "自动默认槽" : SlotTarget.parse(action.slotFilter).getDisplayName();
+            String slotLbl = autoSlot ? "自动" : SlotTarget.parse(action.slotFilter).getDisplayName();
             int slotW = Math.min(240, ctrlW);
             slotBtnBox = new HitBox("slot_pick", ctrlX, targetY + 24, slotW, 18);
             boolean slotHov = VaeDrawHelper.hit(mx, my, slotBtnBox.x, slotBtnBox.y, slotBtnBox.w, slotBtnBox.h);
             VaeDrawHelper.drawDropdownButton(gg, slotBtnBox.x, slotBtnBox.y, slotBtnBox.w, slotBtnBox.h,
-                    VaeIcon.EQUIP, slotLbl, VaeTheme.BG_CONTROL, VaeTheme.BORDER_DEFAULT, VaeTheme.TEXT_PRIMARY, slotHov);
+                    VaeIcon.EQUIP, slotLbl, VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_PRIMARY, slotHov, true);
             stepHits.add(slotBtnBox);
+            if (slotHov) tip.add(autoSlot ? "按各装备默认位置生效" : "限定生效位置");
         } else {
-            VaeDrawHelper.drawText(gg, "特色属性", winX + 12, targetY + 4, VaeTheme.TEXT_PRIMARY);
+            VaeDrawHelper.drawText(gg, "属性", winX + 12, targetY + 4, VaeTheme.TEXT_PRIMARY);
             NbtPropertyDef def = currentNbtDef();
             String nbtName = def != null ? def.zhName() : "选择特色属性";
             int nbtW = Math.min(260, ctrlW);
             nbtBtnBox = new HitBox("nbt_pick", ctrlX, targetY, nbtW, 18);
             boolean nbtHov = VaeDrawHelper.hit(mx, my, nbtBtnBox.x, nbtBtnBox.y, nbtBtnBox.w, nbtBtnBox.h);
             VaeDrawHelper.drawDropdownButton(gg, nbtBtnBox.x, nbtBtnBox.y, nbtBtnBox.w, nbtBtnBox.h,
-                    VaeIcon.SPARKLE, nbtName, VaeTheme.BG_CONTROL, VaeTheme.BORDER_MAGIC, VaeTheme.TEXT_PRIMARY, nbtHov);
+                    VaeIcon.SPARKLE, nbtName, VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_PRIMARY, nbtHov, true);
             stepHits.add(nbtBtnBox);
-            if (def != null) {
-                VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(def.description(), ctrlW), ctrlX, targetY + 26, VaeTheme.TEXT_MUTED);
+            if (def != null && nbtHov) {
+                tip.add(def.description());
             }
         }
 
@@ -713,30 +707,28 @@ public class BatchWizardScreen extends ScaledVaeScreen {
         boolean isScale = action.type == BatchAction.ActionType.SCALE_ATTRIBUTE
                 || action.type == BatchAction.ActionType.SCALE_NBT_PROPERTY;
         if (action.type == BatchAction.ActionType.REMOVE_ATTRIBUTE) {
-            VaeIcon.TRASH.draw(gg, ctrlX, valY + 4, 11, VaeTheme.ACCENT_RED);
-            VaeDrawHelper.drawText(gg, "移除所选固有属性", ctrlX + 16, valY + 4, VaeTheme.TEXT_MUTED);
+            VaeIcon.TRASH.drawCentered(gg, ctrlX + 6f, valY + 9f, 11f, VaeTheme.ACCENT_RED);
+            VaeDrawHelper.drawText(gg, "移除所选属性", ctrlX + 16, valY + 4, VaeTheme.TEXT_MUTED);
         } else if (isSpellBindingNbtActive()) {
             SpellBindingRuleData data = ensureSpellBindingData();
             boolean isAdd = !SpellBindingRuleData.MODE_REMOVE_SPELL.equals(data.op);
-            VaeDrawHelper.drawText(gg, "绑定动作", winX + 12, valY + 4, VaeTheme.TEXT_PRIMARY);
+            VaeDrawHelper.drawText(gg, "法术操作", winX + 12, valY + 4, VaeTheme.TEXT_PRIMARY);
             boolean addHov = VaeDrawHelper.hit(mx, my, ctrlX, valY, 74, 18);
             VaeDrawHelper.drawIconLabelButton(gg, ctrlX, valY, 74, 18, VaeIcon.ADD, "绑定",
-                    isAdd ? VaeTheme.BG_SELECTED_PURPLE : VaeTheme.BG_CONTROL,
-                    isAdd ? VaeTheme.BORDER_MAGIC : VaeTheme.BORDER_SUBTLE,
-                    isAdd ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY, addHov);
+                    isAdd ? VaeDrawHelper.ButtonTone.PURPLE_SELECTED : VaeDrawHelper.ButtonTone.STONE,
+                    isAdd ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY, addHov, true);
             stepHits.add(new HitBox("batch_spell_add", ctrlX, valY, 74, 18));
             boolean remHov = VaeDrawHelper.hit(mx, my, ctrlX + 78, valY, 74, 18);
             VaeDrawHelper.drawIconLabelButton(gg, ctrlX + 78, valY, 74, 18, VaeIcon.MINUS, "移除",
-                    !isAdd ? VaeTheme.BG_DANGER : VaeTheme.BG_CONTROL,
-                    !isAdd ? VaeTheme.ACCENT_RED : VaeTheme.BORDER_SUBTLE,
-                    !isAdd ? VaeTheme.ACCENT_RED : VaeTheme.TEXT_SECONDARY, remHov);
+                    !isAdd ? VaeDrawHelper.ButtonTone.DANGER : VaeDrawHelper.ButtonTone.STONE,
+                    !isAdd ? VaeTheme.ACCENT_RED : VaeTheme.TEXT_SECONDARY, remHov, true);
             stepHits.add(new HitBox("batch_spell_remove", ctrlX + 78, valY, 74, 18));
 
             int spellRowY = valY + 24;
             VaeDrawHelper.drawText(gg, "目标法术", winX + 12, spellRowY + 4, VaeTheme.TEXT_PRIMARY);
             int spW = Math.min(260, ctrlW);
             boolean spHov = VaeDrawHelper.hit(mx, my, ctrlX, spellRowY, spW, 18);
-            VaeDrawHelper.drawControl(gg, ctrlX, spellRowY, spW, 18, VaeTheme.BG_CONTROL, VaeTheme.BORDER_MAGIC, spHov);
+            VaeDrawHelper.drawButtonSurface(gg, ctrlX, spellRowY, spW, 18, VaeDrawHelper.ButtonTone.STONE, spHov, true);
             IronsSpellbooksBridge.SpellInfo spInfo = (data.spellId != null && !data.spellId.isBlank())
                     ? IronsSpellbooksBridge.getSpellInfo(data.spellId) : null;
             int spLblX = ctrlX + 7;
@@ -749,60 +741,52 @@ public class BatchWizardScreen extends ScaledVaeScreen {
             String spellLbl = (data.spellId == null || data.spellId.isBlank())
                     ? "选择法术"
                     : IronsSpellbooksBridge.getSpellDisplayName(data.spellId);
-            VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(spellLbl, spW - (spLblX - ctrlX) - 18), spLblX, spellRowY + 4, VaeTheme.TEXT_PRIMARY);
-            VaeIcon.CHEVRON_DOWN.draw(gg, ctrlX + spW - 13, spellRowY + 5, 8, VaeTheme.TEXT_MUTED);
+            VaeDrawHelper.drawShadowText(gg, VaeDrawHelper.trim(spellLbl, spW - (spLblX - ctrlX) - 18),
+                    spLblX, VaeDrawHelper.centeredTextY(spellRowY, 18), VaeTheme.TEXT_PRIMARY);
+            VaeIcon.CHEVRON_DOWN.drawCentered(gg, ctrlX + spW - 8f, spellRowY + 9f, 8f,
+                    spHov ? VaeTheme.BRASS_TEXT : VaeTheme.TEXT_MUTED);
             stepHits.add(new HitBox("pick_batch_spell", ctrlX, spellRowY, spW, 18));
             if (spHov) tip.add("从铁魔法法术库选择法术");
 
             if (isAdd) {
                 int optRowY = spellRowY + 24;
-                VaeDrawHelper.drawText(gg, "等级槽位", winX + 12, optRowY + 4, VaeTheme.TEXT_PRIMARY);
+                VaeDrawHelper.drawText(gg, "法术等级", winX + 12, optRowY + 4, VaeTheme.TEXT_PRIMARY);
                 int ox = ctrlX;
                 boolean mHov = VaeDrawHelper.hit(mx, my, ox, optRowY, 18, 18);
                 VaeDrawHelper.drawIconButton(gg, ox, optRowY, 18, 18, VaeIcon.MINUS, 9,
-                        VaeTheme.BG_CONTROL, VaeTheme.BORDER_SUBTLE, VaeTheme.TEXT_PRIMARY, mHov);
+                        VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_PRIMARY, mHov, true);
                 stepHits.add(new HitBox("batch_spell_lv_minus", ox, optRowY, 18, 18));
                 ox += 20;
-                VaeDrawHelper.drawBox(gg, ox, optRowY, 38, 18, VaeTheme.BG_INPUT, VaeTheme.BORDER_SUBTLE);
-                String lvStr = "Lv." + Math.max(1, data.level);
-                VaeDrawHelper.drawText(gg, lvStr, ox + (38 - VaeDrawHelper.textWidth(lvStr)) / 2f, optRowY + 4, VaeTheme.TEXT_PRIMARY);
+                VaeDrawHelper.drawInputCell(gg, ox, optRowY, 38, 18, "Lv." + Math.max(1, data.level), VaeTheme.TEXT_PRIMARY, false);
                 ox += 40;
                 boolean pHov = VaeDrawHelper.hit(mx, my, ox, optRowY, 18, 18);
                 VaeDrawHelper.drawIconButton(gg, ox, optRowY, 18, 18, VaeIcon.ADD, 9,
-                        VaeTheme.BG_CONTROL, VaeTheme.BORDER_SUBTLE, VaeTheme.TEXT_PRIMARY, pHov);
+                        VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_PRIMARY, pHov, true);
                 stepHits.add(new HitBox("batch_spell_lv_plus", ox, optRowY, 18, 18));
                 ox += 24;
                 if (ox + 72 <= winX + winW - 10) {
                     boolean expHov = VaeDrawHelper.hit(mx, my, ox, optRowY, 72, 18);
-                    VaeDrawHelper.drawControl(gg, ox, optRowY, 72, 18,
-                            data.autoExpandSlots ? VaeTheme.BG_SUCCESS : VaeTheme.BG_CONTROL,
-                            data.autoExpandSlots ? VaeTheme.ACCENT_GREEN : VaeTheme.BORDER_SUBTLE, expHov);
+                    VaeDrawHelper.drawButtonSurface(gg, ox, optRowY, 72, 18,
+                            data.autoExpandSlots ? VaeDrawHelper.ButtonTone.SUCCESS : VaeDrawHelper.ButtonTone.STONE, expHov, true);
                     VaeDrawHelper.drawCheckBox(gg, ox + 5, optRowY + 4, 10, data.autoExpandSlots, VaeTheme.ACCENT_GREEN, expHov);
-                    VaeDrawHelper.drawText(gg, "自动扩容", ox + 19, optRowY + 4,
+                    VaeDrawHelper.drawText(gg, "自动扩容", ox + 19, VaeDrawHelper.centeredTextY(optRowY, 18),
                             data.autoExpandSlots ? VaeTheme.ACCENT_GREEN : VaeTheme.TEXT_SECONDARY);
                     stepHits.add(new HitBox("batch_spell_expand", ox, optRowY, 72, 18));
-                    if (expHov) tip.add(data.autoExpandSlots ? "槽位满时自动扩容" : "槽位满时跳过该物品");
-                    ox += 78;
-                }
-                if (ox + 16 <= winX + winW - 10) {
-                    VaeDrawHelper.drawIconBadge(gg, ox, optRowY + 3, VaeIcon.LOCK, VaeTheme.TEXT_MUTED);
-                    if (VaeDrawHelper.hit(mx, my, ox, optRowY + 3, 14, 12)) {
-                        tip.add("自带锁定法术，不可拆卸");
-                    }
+                    if (expHov) tip.add(data.autoExpandSlots ? "法术槽满时自动多开一个槽" : "法术槽满时跳过该物品");
                 }
             }
         } else if (isBooleanNbtActive()) {
-            VaeDrawHelper.drawText(gg, "目标状态", winX + 12, valY + 4, VaeTheme.TEXT_PRIMARY);
+            VaeDrawHelper.drawText(gg, "状态", winX + 12, valY + 4, VaeTheme.TEXT_PRIMARY);
             boolean swHov = VaeDrawHelper.hit(mx, my, ctrlX, valY, 36, 18);
             VaeDrawHelper.drawToggleSwitch(gg, ctrlX, valY + 2, 32, 14, action.boolValue, VaeTheme.ACCENT_GREEN, swHov);
             stepHits.add(new HitBox("bool_toggle", ctrlX, valY, 36, 18));
-            if (swHov) tip.add("点击切换开关：" + (action.boolValue ? "开启" : "关闭"));
+            if (swHov) tip.add(action.boolValue ? "开启" : "关闭");
         } else {
-            VaeDrawHelper.drawText(gg, isScale ? "缩放倍率" : "目标数值", winX + 12, valY + 4, VaeTheme.TEXT_PRIMARY);
+            VaeDrawHelper.drawText(gg, isScale ? "倍率" : "数值", winX + 12, valY + 4, VaeTheme.TEXT_PRIMARY);
             if (isPercentInputActive() && valueInput != null) {
                 int unitX = valueInput.getX() + valueInput.getWidth() + 10;
-                int bw = VaeDrawHelper.drawBadge(gg, unitX, valY + 3, "%", VaeTheme.ACCENT_CYAN);
-                if (VaeDrawHelper.hit(mx, my, unitX, valY + 3, bw, 12)) tip.add("百分比数值，自动换算");
+                int bw = VaeDrawHelper.drawInlineTag(gg, unitX, valY + 3, "%", VaeTheme.BRASS_TEXT);
+                if (VaeDrawHelper.hit(mx, my, unitX, valY + 3, bw, 11)) tip.add("直接填百分数，例如 25 表示 +25%");
             }
             if (isScale) {
                 double[] mults = {0.5, 0.75, 1.25, 1.5, 2.0};
@@ -816,35 +800,34 @@ public class BatchWizardScreen extends ScaledVaeScreen {
                         py += 20;
                     }
                     addHitBtn(gg, mx, my, "mult:" + m, px, py, pw, 18, lbl,
-                            VaeTheme.BG_CONTROL, VaeTheme.BORDER_SUBTLE, VaeTheme.ACCENT_CYAN);
+                            VaeDrawHelper.ButtonTone.STONE, VaeTheme.ACCENT_COPPER);
                     px += pw + 4;
                 }
 
                 int optY = py + 25;
-                VaeDrawHelper.drawText(gg, "缩放取整", winX + 12, optY + 4, VaeTheme.TEXT_PRIMARY);
+                VaeDrawHelper.drawText(gg, "取整", winX + 12, optY + 4, VaeTheme.TEXT_PRIMARY);
                 int half = Math.max(80, (ctrlW - 6) / 2);
                 String basisLbl = action.scaleBasis == ScaleBasis.FINAL_DISPLAY_VALUE ? "按面板值" : "按附加值";
                 addHitBtn(gg, mx, my, "scale_basis", ctrlX, optY, half, 17, basisLbl,
-                        VaeTheme.BG_CONTROL, VaeTheme.BORDER_SUBTLE, VaeTheme.TEXT_SECONDARY);
+                        VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_SECONDARY);
                 if (VaeDrawHelper.hit(mx, my, ctrlX, optY, half, 17)) tip.add(action.scaleBasis.getDisplayName());
                 addHitBtn(gg, mx, my, "rounding", ctrlX + half + 6, optY, half, 17, action.rounding.getDisplayName(),
-                        VaeTheme.BG_CONTROL, VaeTheme.BORDER_SUBTLE, VaeTheme.TEXT_SECONDARY);
-                if (VaeDrawHelper.hit(mx, my, ctrlX + half + 6, optY, half, 17)) tip.add("缩放结果取整方式");
+                        VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_SECONDARY);
+                if (VaeDrawHelper.hit(mx, my, ctrlX + half + 6, optY, half, 17)) tip.add("结果取整方式");
 
                 if (!isNbt) {
                     boolean opHov = VaeDrawHelper.hit(mx, my, ctrlX, optY + 23, ctrlW, 17);
-                    VaeDrawHelper.drawControl(gg, ctrlX, optY + 23, ctrlW, 17,
-                            action.onlyIfPresent ? VaeTheme.BG_SUCCESS : VaeTheme.BG_CONTROL,
-                            action.onlyIfPresent ? VaeTheme.ACCENT_GREEN : VaeTheme.BORDER_SUBTLE, opHov);
+                    VaeDrawHelper.drawButtonSurface(gg, ctrlX, optY + 23, ctrlW, 17,
+                            action.onlyIfPresent ? VaeDrawHelper.ButtonTone.SUCCESS : VaeDrawHelper.ButtonTone.STONE, opHov, true);
                     VaeDrawHelper.drawCheckBox(gg, ctrlX + 6, optY + 26, 10, action.onlyIfPresent, VaeTheme.ACCENT_GREEN, opHov);
-                    VaeDrawHelper.drawText(gg, "仅限已有此属性的物品", ctrlX + 21, optY + 27,
+                    VaeDrawHelper.drawText(gg, "仅已有此属性", ctrlX + 21, VaeDrawHelper.centeredTextY(optY + 23, 17),
                             action.onlyIfPresent ? VaeTheme.ACCENT_GREEN : VaeTheme.TEXT_SECONDARY);
                     stepHits.add(new HitBox("only_present", ctrlX, optY + 23, ctrlW, 17));
-                    if (opHov) tip.add("防误伤：仅缩放原本自带此属性的物品");
+                    if (opHov) tip.add("防误伤：只缩放原本自带这项属性的物品");
                 }
             } else if (!isNbt) {
                 int opY = valY + 27;
-                VaeDrawHelper.drawText(gg, "算法模式", winX + 12, opY + 4, VaeTheme.TEXT_PRIMARY);
+                VaeDrawHelper.drawText(gg, "算法", winX + 12, opY + 4, VaeTheme.TEXT_PRIMARY);
                 AttributeOperationMode[] ops = AttributeOperationMode.values();
                 int ow = (ctrlW - 8) / 3;
                 for (int i = 0; i < ops.length; i++) {
@@ -852,18 +835,16 @@ public class BatchWizardScreen extends ScaledVaeScreen {
                     int ox = ctrlX + i * (ow + 4);
                     addHitBtn(gg, mx, my, "op:" + ops[i].name(), ox, opY, ow, 17,
                             ops[i].getFriendlyLabel(),
-                            sel ? VaeTheme.BG_CARD_SELECTED : VaeTheme.BG_CONTROL,
-                            sel ? VaeTheme.BORDER_ACCENT : VaeTheme.BORDER_SUBTLE,
+                            sel ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
                             sel ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY);
                     if (VaeDrawHelper.hit(mx, my, ox, opY, ow, 17)) tip.add(ops[i].getExplanation());
                 }
                 if (action.type != BatchAction.ActionType.ADD_ATTRIBUTE) {
                     boolean opHov = VaeDrawHelper.hit(mx, my, ctrlX, opY + 23, ctrlW, 17);
-                    VaeDrawHelper.drawControl(gg, ctrlX, opY + 23, ctrlW, 17,
-                            action.onlyIfPresent ? VaeTheme.BG_SUCCESS : VaeTheme.BG_CONTROL,
-                            action.onlyIfPresent ? VaeTheme.ACCENT_GREEN : VaeTheme.BORDER_SUBTLE, opHov);
+                    VaeDrawHelper.drawButtonSurface(gg, ctrlX, opY + 23, ctrlW, 17,
+                            action.onlyIfPresent ? VaeDrawHelper.ButtonTone.SUCCESS : VaeDrawHelper.ButtonTone.STONE, opHov, true);
                     VaeDrawHelper.drawCheckBox(gg, ctrlX + 6, opY + 26, 10, action.onlyIfPresent, VaeTheme.ACCENT_GREEN, opHov);
-                    VaeDrawHelper.drawText(gg, "仅限已有此属性的物品", ctrlX + 21, opY + 27,
+                    VaeDrawHelper.drawText(gg, "仅已有此属性", ctrlX + 21, VaeDrawHelper.centeredTextY(opY + 23, 17),
                             action.onlyIfPresent ? VaeTheme.ACCENT_GREEN : VaeTheme.TEXT_SECONDARY);
                     stepHits.add(new HitBox("only_present", ctrlX, opY + 23, ctrlW, 17));
                 }
@@ -872,19 +853,24 @@ public class BatchWizardScreen extends ScaledVaeScreen {
     }
 
     private void renderStep3(GuiGraphics gg, int y, int mx, int my, List<String> tip) {
-        VaeIcon.EYE.draw(gg, winX + 12, y + 2, 10, VaeTheme.ACCENT_BLUE);
-        VaeDrawHelper.drawText(gg, "变更预览", winX + 26, y + 2, VaeTheme.TEXT_PRIMARY);
+        VaeIcon.EYE.drawCentered(gg, winX + 17f, y + 7f, 10f, VaeTheme.BRASS_TEXT);
+        VaeDrawHelper.drawText(gg, "变更预览", winX + 25, y + 2, VaeTheme.TEXT_PRIMARY);
         if (previewSearchBox != null) {
-            VaeDrawHelper.drawBox(gg, previewSearchX, previewSearchY, previewSearchW, 17, VaeTheme.BG_INPUT,
-                    previewSearchBox.isFocused() ? VaeTheme.BORDER_ACCENT : VaeTheme.BORDER_DEFAULT);
-            VaeIcon.SEARCH.draw(gg, previewSearchX + 5, previewSearchY + 4, 9, VaeTheme.TEXT_MUTED);
+            VaeDrawHelper.drawRecessedWell(gg, previewSearchX, previewSearchY, previewSearchW, 17,
+                    VaeTheme.BG_INPUT, previewSearchBox.isFocused());
+            VaeIcon.SEARCH.drawCentered(gg, previewSearchX + 9.5f, previewSearchY + 8.5f, 9f, VaeTheme.TEXT_MUTED);
         }
 
         int listX = winX + 10;
         int listY = y + 19;
         int listW = winW - 20;
-        int listH = Math.max(40, winY + winH - listY - 34);
-        VaeDrawHelper.drawBox(gg, listX, listY, listW, listH, VaeTheme.BG_PANEL, VaeTheme.BORDER_SUBTLE);
+        int listH = Math.max(40, winY + winH - listY - 36);
+        VaeDrawHelper.drawRecessedWell(gg, listX, listY, listW, listH);
+
+        int innerX = listX + 2;
+        int innerY = listY + 2;
+        int innerW = listW - 4;
+        int innerH = listH - 4;
 
         String q = previewSearchBox != null ? previewSearchBox.getValue().trim() : "";
         List<BatchPreviewEngine.ItemDiffRow> rows = new ArrayList<>();
@@ -893,73 +879,74 @@ public class BatchWizardScreen extends ScaledVaeScreen {
                 rows.add(r);
             }
         }
-        int rowH = 22;
-        int visible = Math.max(1, (listH - 4) / rowH);
+        int rowH = 23;
+        int visible = Math.max(1, innerH / rowH);
         previewScroll = Math.max(0, Math.min(previewScroll, Math.max(0, rows.size() - visible)));
 
-        enableScaledScissor(gg, listX + 2, listY + 2, listX + listW - 2, listY + listH - 2);
+        enableScaledScissor(gg, innerX, innerY, innerX + innerW, innerY + innerH);
         if (rows.isEmpty()) {
             previewScrollbar.reset();
-            VaeIcon.WARNING.draw(gg, listX + 10, listY + 11, 10, VaeTheme.ACCENT_GOLD);
+            VaeIcon.WARNING.drawCentered(gg, innerX + 13f, innerY + 15f, 10f, VaeTheme.ACCENT_GOLD);
             VaeDrawHelper.drawText(gg,
-                    previewSummary.rows().isEmpty() ? "未命中任何物品" : "无匹配项",
-                    listX + 24, listY + 12, VaeTheme.ACCENT_GOLD);
+                    previewSummary.rows().isEmpty() ? "未命中物品" : "无匹配",
+                    innerX + 22, innerY + 10, VaeTheme.ACCENT_GOLD);
         } else {
-            int cardW = listW - VaeScrollbar.BAR_WIDTH - 9;
-            int nameW = Math.min(126, cardW / 3);
+            boolean hasBar = rows.size() > visible;
+            int rowW = innerW - (hasBar ? VaeScrollbar.BAR_WIDTH + 2 : 0);
+            int nameW = Math.min(130, rowW / 3);
             for (int i = 0; i <= visible && (i + previewScroll) < rows.size(); i++) {
                 BatchPreviewEngine.ItemDiffRow r = rows.get(i + previewScroll);
-                int ry = listY + 2 + i * rowH;
-                if (ry >= listY + listH - 2) break;
+                int ry = innerY + i * rowH;
+                if (ry >= innerY + innerH) break;
                 boolean bl = draft.selector.blacklistItems.contains(r.itemId());
-                VaeDrawHelper.drawBox(gg, listX + 3, ry, cardW, rowH - 2,
-                        bl ? VaeTheme.BG_DANGER : VaeTheme.BG_CARD,
-                        bl ? VaeTheme.ACCENT_RED : VaeTheme.BORDER_SUBTLE);
-                gg.renderItem(r.sampleStack(), listX + 6, ry + 2);
+                int bg = bl ? VaeTheme.BG_DANGER
+                        : ((i + previewScroll) % 2 == 0 ? VaeTheme.BG_ROW : VaeTheme.BG_ROW_ALT);
+                gg.fill(innerX, ry, innerX + rowW, ry + rowH - 1, bg);
+                VaeDrawHelper.drawRowSeparator(gg, innerX, ry + rowH - 1, rowW);
+                gg.renderItem(r.sampleStack(), innerX + 4, ry + 3);
                 String trimmedName = VaeDrawHelper.trim(r.displayName(), nameW);
-                VaeDrawHelper.drawText(gg, trimmedName, listX + 25, ry + 6, bl ? VaeTheme.TEXT_MUTED : VaeTheme.TEXT_PRIMARY);
+                VaeDrawHelper.drawText(gg, trimmedName, innerX + 24, ry + 6, bl ? VaeTheme.TEXT_MUTED : VaeTheme.TEXT_PRIMARY);
                 if (bl) {
-                    VaeDrawHelper.drawStrikethrough(gg, listX + 25, ry + 6, VaeDrawHelper.textWidth(trimmedName), VaeTheme.ACCENT_RED);
+                    VaeDrawHelper.drawStrikethrough(gg, innerX + 24, ry + 6, VaeDrawHelper.textWidth(trimmedName), VaeTheme.ACCENT_RED);
                 }
 
                 int btnW = 18;
-                int btnX = listX + 3 + cardW - btnW - 4;
-                int diffX = listX + 30 + nameW;
+                int btnX = innerX + rowW - btnW - 5;
+                int diffX = innerX + 28 + nameW;
                 int diffW = Math.max(20, btnX - diffX - 6);
                 VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(r.summaryDiff(), diffW),
                         diffX, ry + 6, bl ? VaeTheme.TEXT_MUTED : VaeTheme.ACCENT_GREEN);
 
-                boolean inClip = my >= listY + 2 && my < listY + listH - 2;
-                boolean btnHov = inClip && VaeDrawHelper.hit(mx, my, btnX, ry + 3, btnW, 14);
-                VaeDrawHelper.drawIconButton(gg, btnX, ry + 3, btnW, 14,
-                        bl ? VaeIcon.RESET : VaeIcon.CLOSE, 8,
-                        bl ? VaeTheme.BG_CONTROL : VaeTheme.BG_DANGER,
-                        bl ? VaeTheme.ACCENT_GREEN : VaeTheme.ACCENT_RED,
-                        bl ? VaeTheme.ACCENT_GREEN : VaeTheme.ACCENT_RED, btnHov);
-                stepHits.add(new HitBox("excl:" + r.itemId(), btnX, ry + 3, btnW, 14));
-                if (btnHov) tip.add(bl ? "恢复该物品" : "从批量修改中剔除");
+                boolean inClip = my >= innerY && my < innerY + innerH;
+                boolean btnHov = inClip && VaeDrawHelper.hit(mx, my, btnX, ry + 3, btnW, 16);
+                VaeDrawHelper.drawIconButton(gg, btnX, ry + 3, btnW, 16,
+                        bl ? VaeIcon.RESET : VaeIcon.CLOSE, 9,
+                        bl ? VaeDrawHelper.ButtonTone.STONE : VaeDrawHelper.ButtonTone.DANGER,
+                        bl ? VaeTheme.ACCENT_GREEN : VaeTheme.ACCENT_RED, btnHov, true);
+                stepHits.add(new HitBox("excl:" + r.itemId(), btnX, ry + 3, btnW, 16));
+                if (btnHov) tip.add(bl ? "恢复包含" : "排除此物品");
             }
         }
         disableScaledScissor(gg);
-        previewScrollbar.draw(gg, listX + listW - VaeScrollbar.BAR_WIDTH - 2, listY + 3, listH - 6,
+        previewScrollbar.draw(gg, innerX + innerW - VaeScrollbar.BAR_WIDTH, innerY, innerH,
                 previewScroll, visible, rows.size(), mx, my);
     }
 
     private void renderStep4(GuiGraphics gg, int y, int mx, int my, List<String> tip) {
-        VaeIcon.EDIT.draw(gg, winX + 12, y + 4, 10, VaeTheme.ACCENT_BLUE);
-        VaeDrawHelper.drawText(gg, "规则名称", winX + 26, y + 4, VaeTheme.TEXT_PRIMARY);
+        VaeIcon.EDIT.drawCentered(gg, winX + 17f, y + 9f, 10f, VaeTheme.BRASS_TEXT);
+        VaeDrawHelper.drawText(gg, "规则名称", winX + 25, y + 4, VaeTheme.TEXT_PRIMARY);
         int sumY = y + 48;
-        int sumH = Math.max(72, winY + winH - sumY - 38);
-        VaeDrawHelper.drawBox(gg, winX + 12, sumY, winW - 24, sumH, VaeTheme.BG_CARD, VaeTheme.BORDER_SUBTLE);
-        VaeIcon.DATA.draw(gg, winX + 20, sumY + 10, 10, VaeTheme.ACCENT_CYAN);
-        VaeDrawHelper.drawText(gg, "规则摘要", winX + 34, sumY + 10, VaeTheme.ACCENT_CYAN);
+        int sumH = Math.max(68, winY + winH - sumY - 40);
+        VaeDrawHelper.drawRecessedWell(gg, winX + 12, sumY, winW - 24, sumH);
 
-        int bx = winX + 20;
-        bx += VaeDrawHelper.drawIconTextBadge(gg, bx, sumY + 28, VaeIcon.LAYERS,
-                "命中 " + effectiveMatchedCount() + " 件", VaeTheme.ACCENT_GREEN) + 6;
+        int bx = winX + 22;
+        VaeIcon.LAYERS.drawCentered(gg, bx + 5f, sumY + 17f, 10f, VaeTheme.ACCENT_GREEN);
+        String hitTxt = String.valueOf(effectiveMatchedCount());
+        VaeDrawHelper.drawText(gg, hitTxt, bx + 14, sumY + 12, VaeTheme.ACCENT_GREEN);
+        bx += 14 + VaeDrawHelper.textWidth(hitTxt) + 14;
         if (!draft.selector.blacklistItems.isEmpty()) {
-            VaeDrawHelper.drawIconTextBadge(gg, bx, sumY + 28, VaeIcon.CLOSE,
-                    "剔除 " + draft.selector.blacklistItems.size(), VaeTheme.ACCENT_RED);
+            VaeIcon.CLOSE.drawCentered(gg, bx + 5f, sumY + 17f, 9f, VaeTheme.ACCENT_RED);
+            VaeDrawHelper.drawText(gg, String.valueOf(draft.selector.blacklistItems.size()), bx + 13, sumY + 12, VaeTheme.ACCENT_RED);
         }
 
         String actionSummary;
@@ -979,15 +966,15 @@ public class BatchWizardScreen extends ScaledVaeScreen {
                     : action.type == BatchAction.ActionType.REMOVE_ATTRIBUTE ? "移除" : formatSummaryAttrValue();
             actionSummary = action.type.getDisplayName() + " · " + attrName + " (" + valStr + ")";
         }
-        VaeIcon.BOLT.draw(gg, winX + 20, sumY + 48, 10, VaeTheme.ACCENT_GOLD);
-        VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(actionSummary, winW - 64),
-                winX + 34, sumY + 48, VaeTheme.TEXT_PRIMARY);
+        VaeIcon.BOLT.drawCentered(gg, winX + 27f, sumY + 37f, 10f, VaeTheme.BRASS_TEXT);
+        VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(actionSummary, winW - 60),
+                winX + 36, sumY + 32, VaeTheme.TEXT_PRIMARY);
     }
 
     private void addHitBtn(GuiGraphics gg, int mx, int my, String id, int x, int y, int w, int h,
-                           String label, int bg, int bd, int fg) {
+                           String label, VaeDrawHelper.ButtonTone tone, int fg) {
         boolean hov = VaeDrawHelper.hit(mx, my, x, y, w, h);
-        VaeDrawHelper.drawButtonBox(gg, x, y, w, h, label, bg, bd, fg, hov);
+        VaeDrawHelper.drawButton(gg, x, y, w, h, label, tone, fg, hov, true);
         stepHits.add(new HitBox(id, x, y, w, h));
     }
 
@@ -1009,8 +996,8 @@ public class BatchWizardScreen extends ScaledVaeScreen {
         for (String id : slotOptions) {
             boolean auto = SlotTarget.AUTO.equalsIgnoreCase(id);
             String label = auto ? "自动默认槽" : SlotTarget.parse(id).getDisplayName();
-            opts.add(new SearchableDropdownOverlay.Option(id, label, "", auto ? "★" : "",
-                    auto ? VaeTheme.ACCENT_GREEN : VaeTheme.ACCENT_BLUE, id + " " + label));
+            opts.add(new SearchableDropdownOverlay.Option(id, label, "", auto ? "默认" : "",
+                    auto ? VaeTheme.ACCENT_GREEN : VaeTheme.BRASS_TEXT, id + " " + label));
         }
         dropdown.open(slotBtnBox.x, slotBtnBox.y, slotBtnBox.w, slotBtnBox.h, vWidth, vHeight,
                 false, "", opts, List.of(), "", action.slotFilter, picked -> action.slotFilter = picked);
@@ -1073,19 +1060,19 @@ public class BatchWizardScreen extends ScaledVaeScreen {
         if (button == 0) {
             for (int i = 0; i < 4; i++) {
                 int sx = winX + 10 + i * (sw + 3);
-                if (VaeDrawHelper.hit(mx, my, sx, winY + 27, sw, 18)) {
+                if (VaeDrawHelper.hit(mx, my, sx, winY + 29, sw, 18)) {
                     step = i + 1;
                     rebuildStepWidgets();
                     return true;
                 }
             }
             int fy = winY + winH - 27;
-            if (step > 1 && VaeDrawHelper.hit(mx, my, winX + winW - 154, fy, 64, 19)) {
+            if (step > 1 && VaeDrawHelper.hit(mx, my, winX + winW - 158, fy, 64, 19)) {
                 step--;
                 rebuildStepWidgets();
                 return true;
             }
-            if (VaeDrawHelper.hit(mx, my, winX + winW - 84, fy, 74, 19)) {
+            if (VaeDrawHelper.hit(mx, my, winX + winW - 88, fy, 78, 19)) {
                 if (step < 4) {
                     step++;
                     rebuildStepWidgets();

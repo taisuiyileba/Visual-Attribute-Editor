@@ -6,10 +6,10 @@ import net.minecraft.util.Mth;
 import java.util.function.IntConsumer;
 
 /**
- * Interactive draggable vertical scrollbar supporting mouse-thumb dragging and click-on-track jumping.
+ * Interactive draggable vertical scrollbar styled as a recessed stone track with a 3D beveled handle.
  */
 final class VaeScrollbar {
-    static final int BAR_WIDTH = 5;
+    static final int BAR_WIDTH = 6;
 
     private boolean active;
     private int x, y, h;
@@ -35,12 +35,21 @@ final class VaeScrollbar {
         this.thumbY = y + (int) Math.round((double) clamped / maxScroll * track);
 
         boolean hov = hit(mx, my);
+        // Recessed stone groove track
         gg.fill(x, y, x + BAR_WIDTH, y + h, VaeTheme.SCROLL_TRACK);
-        int thumbColor = dragging ? VaeTheme.ACCENT_BLUE : hov ? VaeTheme.SCROLL_THUMB_HOVER : VaeTheme.SCROLL_THUMB;
-        gg.fill(x, thumbY, x + BAR_WIDTH, thumbY + thumbH, thumbColor);
-        if (dragging || hov) {
-            gg.fill(x + 1, thumbY + 2, x + BAR_WIDTH - 1, thumbY + thumbH - 2, 0x33FFFFFF);
-        }
+        gg.fill(x, y, x + 1, y + h, VaeTheme.INSET_DARK);
+
+        // Raised 3D beveled stone/brass thumb
+        int fill = dragging ? VaeTheme.SCROLL_THUMB_DRAG
+                : hov ? VaeTheme.SCROLL_THUMB_HOVER : VaeTheme.SCROLL_THUMB;
+        int light = dragging ? VaeTheme.BRASS_LIGHT : VaeTheme.BTN_HOVER_LIGHT;
+        int dark = dragging ? VaeTheme.BRASS_DARK : VaeTheme.BTN_DARK;
+        gg.fill(x, thumbY, x + BAR_WIDTH, thumbY + thumbH, VaeTheme.BORDER_OUTER);
+        gg.fill(x + 1, thumbY + 1, x + BAR_WIDTH - 1, thumbY + thumbH - 1, fill);
+        gg.fill(x + 1, thumbY + 1, x + BAR_WIDTH - 1, thumbY + 2, light);
+        gg.fill(x + 1, thumbY + 1, x + 2, thumbY + thumbH - 1, light);
+        gg.fill(x + 1, thumbY + thumbH - 2, x + BAR_WIDTH - 1, thumbY + thumbH - 1, dark);
+        gg.fill(x + BAR_WIDTH - 2, thumbY + 1, x + BAR_WIDTH - 1, thumbY + thumbH - 1, dark);
     }
 
     boolean isDragging() {

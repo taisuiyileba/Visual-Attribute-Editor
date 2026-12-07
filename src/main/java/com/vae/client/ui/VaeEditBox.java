@@ -10,9 +10,9 @@ final class VaeEditBox extends EditBox {
     private boolean frameVisible = true;
 
     VaeEditBox(int x, int y, int width, int height, Component label) {
-        super(VaeWidgetFont.INSTANCE, x + 4, y + (height - 8) / 2, width - 8, height, label);
+        super(VaeWidgetFont.INSTANCE, x + 4, y + (height - 10) / 2, width - 8, height, label);
         outerHeight = height;
-        topPadding = (height - 8) / 2;
+        topPadding = (height - 10) / 2;
         setBordered(false);
         setTextColor(VaeTheme.TEXT_PRIMARY);
     }
@@ -24,8 +24,8 @@ final class VaeEditBox extends EditBox {
     @Override
     public void renderWidget(GuiGraphics gg, int mx, int my, float partialTick) {
         if (frameVisible) {
-            VaeDrawHelper.drawBox(gg, getX() - 4, getY() - topPadding, getWidth() + 8, outerHeight,
-                    VaeTheme.BG_INPUT, isFocused() ? VaeTheme.BORDER_ACCENT : VaeTheme.BORDER_DEFAULT);
+            VaeDrawHelper.drawRecessedWell(gg, getX() - 4, getY() - topPadding, getWidth() + 8, outerHeight,
+                    VaeTheme.BG_INPUT, isFocused());
         }
         super.renderWidget(gg, mx, my, partialTick);
     }

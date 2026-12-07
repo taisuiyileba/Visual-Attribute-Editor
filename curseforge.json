@@ -1,0 +1,16 @@
+{
+  "project_id": 1849049,
+  "slug": "visual-attribute-editor",
+  "minecraft": "1.20.1",
+  "loader": "Forge",
+  "java": 17,
+  "artifact": "visual-attribute-editor-1.20.1-forge",
+  "game_versions": [9990, 7498, 9638, 9639, 8326],
+  "dependencies": [],
+  "optional_dependencies": [
+    "jei",
+    "curios",
+    "irons-spells-n-spellbooks",
+    "slashblade-resharped"
+  ]
+}

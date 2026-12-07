@@ -24,10 +24,10 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 /**
- * Beginner-friendly Attribute Picker Screen supporting:
- * - Continuous multi-select when adding attributes to an item (no more reopening 5 times!)
+ * Beginner-friendly Attribute Picker Modal in Dark Deepslate Workshop style:
+ * - Continuous multi-select when adding attributes to an item
  * - Pinyin + slang synonym search + source mod dropdown filter
- * - Already-present & newly-added state badges
+ * - Single recessed list well with clean row dividers (zero nested wireframes or side stripes)
  */
 public class AttributePickerModal extends ScaledVaeScreen {
     private final Screen parent;
@@ -88,15 +88,15 @@ public class AttributePickerModal extends ScaledVaeScreen {
 
         this.modBtnW = Math.min(118, Math.max(82, winW / 5));
         this.modBtnX = winX + winW - 10 - modBtnW;
-        this.modBtnY = winY + 28;
+        this.modBtnY = winY + 29;
         this.searchBoxX = winX + 10;
-        this.searchBoxY = winY + 28;
+        this.searchBoxY = winY + 29;
         this.searchBoxW = modBtnX - searchBoxX - 6;
 
         String prevQuery = searchBox != null ? searchBox.getValue() : "";
         VaeEditBox box = new VaeEditBox(searchBoxX + 16, searchBoxY + 1, Math.max(40, searchBoxW - 34), 16, Component.literal("搜索属性"));
         box.setFrameVisible(false);
-        box.setHint(Component.literal("搜索属性…")
+        box.setHint(Component.literal("搜索…")
                 .withStyle(s -> s.withColor(VaeTheme.TEXT_MUTED & 0xFFFFFF)));
         box.setValue(prevQuery);
         box.setResponder(s -> {
@@ -131,9 +131,9 @@ public class AttributePickerModal extends ScaledVaeScreen {
 
         List<AttributeSemantic> out = new ArrayList<>();
         if (allowWildcard && (query == null || query.isBlank()) && "ALL".equals(activeTab) && activeModFilter.isEmpty()) {
-            out.add(new AttributeSemantic("*", "全部已有数值属性 (*)", "按倍率一次性缩放命中物品上的所有固有数值属性。",
+            out.add(new AttributeSemantic("*", "全部已有数值属性 (*)", "一次性把物品原本自带的所有数值属性按倍率缩放。",
                     List.of("全部", "all", "*"), AttributeCategory.OTHER, false, 1.0, true, 0.0, 0.1, 10.0, 0.1,
-                    com.vae.model.AttributeOperationMode.ADDITION, VaeTheme.ACCENT_GOLD));
+                    com.vae.model.AttributeOperationMode.ADDITION, VaeTheme.BRASS_TEXT));
         }
 
         for (AttributeSemantic sem : source) {
@@ -161,36 +161,34 @@ public class AttributePickerModal extends ScaledVaeScreen {
         int bodyMx = dropdown.isOpen() ? -1 : mouseX;
         int bodyMy = dropdown.isOpen() ? -1 : mouseY;
 
-        VaeDrawHelper.drawBox(gg, winX, winY, winW, winH, VaeTheme.BG_WINDOW, VaeTheme.BORDER_DEFAULT);
-        gg.fill(winX + 1, winY + 1, winX + winW - 1, winY + 22, VaeTheme.BG_HEADER);
+        VaeDrawHelper.drawWindowFrame(gg, winX, winY, winW, winH);
         VaeDrawHelper.drawWindowHeader(gg, winX, winY, winW,
                 multiSelect ? "添加属性" : "选择属性", VaeIcon.ADD);
 
         boolean hasAdded = multiSelect && !addedInSession.isEmpty();
         String doneLabel = hasAdded ? "完成 (+" + addedInSession.size() + ")" : "";
-        doneBtnW = hasAdded ? Math.max(64, VaeDrawHelper.textWidth(doneLabel) + 26) : 20;
+        doneBtnW = hasAdded ? Math.max(68, VaeDrawHelper.textWidth(doneLabel) + 24) : 20;
         doneBtnX = winX + winW - doneBtnW - 6;
-        doneBtnY = winY + 4;
+        doneBtnY = winY + 5;
         boolean doneHov = VaeDrawHelper.hit(bodyMx, bodyMy, doneBtnX, doneBtnY, doneBtnW, 15);
         if (hasAdded) {
             VaeDrawHelper.drawIconLabelButton(gg, doneBtnX, doneBtnY, doneBtnW, 15, VaeIcon.CHECK, doneLabel,
-                    VaeTheme.ACCENT_BLUE, VaeTheme.BORDER_ACCENT, VaeTheme.TEXT_DARK, doneHov);
+                    VaeDrawHelper.ButtonTone.BRASS, VaeTheme.TEXT_DARK, doneHov, true);
         } else {
             VaeDrawHelper.drawIconButton(gg, doneBtnX, doneBtnY, doneBtnW, 15, VaeIcon.CLOSE, 10,
-                    VaeTheme.BG_CONTROL, VaeTheme.BORDER_SUBTLE, VaeTheme.TEXT_SECONDARY, doneHov);
+                    VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_SECONDARY, doneHov, true);
         }
 
-        // Search input frame with leading search icon & inline clear button
-        VaeDrawHelper.drawBox(gg, searchBoxX, searchBoxY, searchBoxW, 18, VaeTheme.BG_INPUT,
-                searchBox.isFocused() ? VaeTheme.BORDER_ACCENT : VaeTheme.BORDER_DEFAULT);
-        VaeIcon.SEARCH.draw(gg, searchBoxX + 5, searchBoxY + 4, 10, VaeTheme.TEXT_MUTED);
+        // Recessed search input well
+        VaeDrawHelper.drawRecessedWell(gg, searchBoxX, searchBoxY, searchBoxW, 18, VaeTheme.BG_INPUT, searchBox.isFocused());
+        VaeIcon.SEARCH.drawCentered(gg, searchBoxX + 9.5f, searchBoxY + 9f, 10f, VaeTheme.TEXT_MUTED);
         renderWidgetsScaled(gg, bodyMx, bodyMy, partialTick);
         List<String> hoveredTooltip = null;
         if (doneHov && !hasAdded) hoveredTooltip = List.of("关闭 (Esc)");
         if (!searchBox.getValue().isEmpty()) {
             int clrX = searchBoxX + searchBoxW - 18;
             boolean clrHov = VaeDrawHelper.hit(bodyMx, bodyMy, clrX, searchBoxY + 1, 16, 16);
-            VaeIcon.CLOSE.draw(gg, clrX + 3, searchBoxY + 4, 10, clrHov ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_MUTED);
+            VaeIcon.CLOSE.drawCentered(gg, clrX + 8f, searchBoxY + 9f, 9f, clrHov ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_MUTED);
             if (clrHov) hoveredTooltip = List.of("清空搜索");
         }
 
@@ -200,132 +198,135 @@ public class AttributePickerModal extends ScaledVaeScreen {
         String modLabel = hasModFilter ? VaeModMeta.getModDisplayName(activeModFilter) : "全部模组";
         boolean modHov = VaeDrawHelper.hit(bodyMx, bodyMy, modBtnX, modBtnY, modActualW, 18);
         VaeDrawHelper.drawDropdownButton(gg, modBtnX, modBtnY, modActualW, 18, null, modLabel,
-                hasModFilter ? VaeTheme.BG_CARD_SELECTED : VaeTheme.BG_CONTROL,
-                hasModFilter ? VaeTheme.BORDER_ACCENT : VaeTheme.BORDER_DEFAULT,
-                hasModFilter ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY, modHov);
+                hasModFilter ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
+                hasModFilter ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY, modHov, true);
         if (modHov) hoveredTooltip = List.of("按来源模组筛选属性");
         if (hasModFilter) {
             boolean mClrHov = VaeDrawHelper.hit(bodyMx, bodyMy, modClearX, modBtnY, 17, 18);
             VaeDrawHelper.drawIconButton(gg, modClearX, modBtnY, 17, 18, VaeIcon.CLOSE, 9,
-                    VaeTheme.BG_CONTROL, VaeTheme.BORDER_SUBTLE, VaeTheme.TEXT_SECONDARY, mClrHov);
+                    VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_SECONDARY, mClrHov, true);
             if (mClrHov) hoveredTooltip = List.of("清空模组筛选");
         }
 
         recChips.clear();
         tabHits.clear();
 
-        int curY = winY + 51;
+        int curY = winY + 52;
         if (!recommended.isEmpty()) {
-            VaeIcon.SPARKLE.draw(gg, winX + 10, curY + 2, 11, VaeTheme.ACCENT_GOLD);
-            if (VaeDrawHelper.hit(bodyMx, bodyMy, winX + 9, curY, 13, 15)) {
+            VaeIcon.SPARKLE.drawCentered(gg, winX + 15.5f, curY + 8f, 11f, VaeTheme.BRASS_TEXT);
+            if (VaeDrawHelper.hit(bodyMx, bodyMy, winX + 9, curY, 13, 16)) {
                 hoveredTooltip = List.of("推荐属性");
             }
-            int chipX = winX + 25;
+            int chipStartX = winX + 25;
+            int chipX = chipStartX;
             int chipMaxX = winX + winW - 10;
             int chipRows = 1;
             for (AttributeSemantic rec : recommended) {
                 String name = AttributeSemanticRegistry.getInstance().getLocalizedName(rec.attributeId());
                 boolean addedNow = addedInSession.contains(rec.attributeId().toLowerCase(Locale.ROOT));
                 boolean already = existingIds.contains(rec.attributeId().toLowerCase(Locale.ROOT));
-                int cw = Math.min(118, VaeDrawHelper.textWidth(name) + 28);
+                int cw = Math.min(116, VaeDrawHelper.textWidth(name) + 28);
                 if (chipX + cw > chipMaxX) {
                     chipRows++;
                     if (chipRows > 2) break;
-                    chipX = winX + 25;
-                    curY += 17;
+                    chipX = chipStartX;
+                    curY += 18;
                 }
-                boolean hov = VaeDrawHelper.hit(bodyMx, bodyMy, chipX, curY, cw, 15);
-                int bg = addedNow ? VaeTheme.BG_SUCCESS : already ? VaeTheme.BG_HEADER : VaeTheme.BG_CARD;
-                int bd = addedNow ? VaeTheme.ACCENT_GREEN : already ? VaeTheme.BORDER_SUBTLE : VaeTheme.BORDER_DEFAULT;
-                int fg = addedNow ? VaeTheme.ACCENT_GREEN : already ? VaeTheme.TEXT_MUTED : VaeTheme.TEXT_PRIMARY;
-                VaeDrawHelper.drawControl(gg, chipX, curY, cw, 15, bg, bd, hov && !already && !addedNow);
-                gg.fill(chipX + 1, curY + 2, chipX + 3, curY + 13, rec.accentColor());
-                boolean drewIcon = VaeAttributeIcons.drawAttributeIcon(gg, rec.attributeId(), chipX + 5, curY + 3, 9);
-                int labelX = drewIcon ? chipX + 16 : chipX + 6;
+                boolean hov = VaeDrawHelper.hit(bodyMx, bodyMy, chipX, curY, cw, 16);
+                VaeDrawHelper.ButtonTone tone = addedNow ? VaeDrawHelper.ButtonTone.SUCCESS
+                        : VaeDrawHelper.ButtonTone.STONE;
+                int fg = addedNow ? VaeTheme.ACCENT_GREEN : already ? VaeTheme.TEXT_DISABLED : VaeTheme.TEXT_PRIMARY;
+                VaeDrawHelper.drawButtonSurface(gg, chipX, curY, cw, 16, tone, hov && !already && !addedNow, !already);
+                boolean drewIcon = VaeAttributeIcons.drawAttributeIcon(gg, rec.attributeId(), chipX + 4, curY + 3, 9);
+                int labelX = drewIcon ? chipX + 15 : chipX + 5;
                 int rightSlot = 13;
                 VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(name, Math.max(16, cw - (labelX - chipX) - rightSlot)),
-                        labelX, curY + 3, fg);
+                        labelX, VaeDrawHelper.centeredTextY(curY, 16), fg);
                 if (addedNow || already) {
-                    VaeIcon.CHECK.draw(gg, chipX + cw - 11, curY + 3, 8, addedNow ? VaeTheme.ACCENT_GREEN : VaeTheme.TEXT_MUTED);
+                    VaeIcon.CHECK.drawCentered(gg, chipX + cw - 7.5f, curY + 8f, 8f, addedNow ? VaeTheme.ACCENT_GREEN : VaeTheme.TEXT_DISABLED);
                 } else {
-                    VaeIcon.ADD.draw(gg, chipX + cw - 11, curY + 3, 8, hov ? VaeTheme.ACCENT_GREEN : VaeTheme.TEXT_MUTED);
+                    VaeIcon.ADD.drawCentered(gg, chipX + cw - 7.5f, curY + 8f, 8f, hov ? VaeTheme.BRASS_TEXT : VaeTheme.TEXT_MUTED);
                 }
-                recChips.add(new ChipHit(rec, chipX, curY, cw, 15));
+                recChips.add(new ChipHit(rec, chipX, curY, cw, 16));
                 if (hov) hoveredTooltip = buildEncyclopediaTooltip(rec);
                 chipX += cw + 4;
             }
-            curY += 20;
+            curY += 21;
         }
 
         String[][] tabs = {
                 {"ALL", "全部"}, {"COMBAT", "战斗"}, {"DEFENSE", "防御"},
-                {"MAGIC", "魔法"}, {"MOBILITY", "机动"}, {"UTILITY_NBT", "实用"}, {"RECENT", "常用"}
+                {"MAGIC", "魔法"}, {"MOBILITY", "移动"}, {"UTILITY_NBT", "实用"}, {"RECENT", "常用"}
         };
         int tx = winX + 10;
-        mobToggleW = 46;
+        mobToggleW = 48;
         int tabLimitX = winX + winW - 10 - mobToggleW - 4;
         for (String[] t : tabs) {
-            int tw = VaeDrawHelper.textWidth(t[1]) + 12;
+            int tw = VaeDrawHelper.textWidth(t[1]) + 14;
             if (tx + tw > tabLimitX) {
                 tx = winX + 10;
-                curY += 17;
+                curY += 18;
             }
             boolean active = activeTab.equals(t[0]);
-            boolean hov = VaeDrawHelper.hit(bodyMx, bodyMy, tx, curY, tw, 15);
-            VaeDrawHelper.drawButtonBox(gg, tx, curY, tw, 15, t[1],
-                    active ? VaeTheme.BG_CARD_SELECTED : VaeTheme.BG_CARD,
-                    active ? VaeTheme.BORDER_ACCENT : VaeTheme.BORDER_SUBTLE,
-                    active ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY, hov);
-            tabHits.add(new TabHit(t[0], tx, curY, tw, 15));
+            boolean hov = VaeDrawHelper.hit(bodyMx, bodyMy, tx, curY, tw, 16);
+            VaeDrawHelper.drawButton(gg, tx, curY, tw, 16, t[1],
+                    active ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
+                    active ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY, hov, true);
+            tabHits.add(new TabHit(t[0], tx, curY, tw, 16));
             tx += tw + 3;
         }
 
         mobToggleX = winX + winW - 10 - mobToggleW;
         mobToggleY = curY;
-        boolean mobHov = VaeDrawHelper.hit(bodyMx, bodyMy, mobToggleX, mobToggleY, mobToggleW, 15);
-        VaeDrawHelper.drawIconLabelButton(gg, mobToggleX, mobToggleY, mobToggleW, 15,
+        boolean mobHov = VaeDrawHelper.hit(bodyMx, bodyMy, mobToggleX, mobToggleY, mobToggleW, 16);
+        VaeDrawHelper.drawIconLabelButton(gg, mobToggleX, mobToggleY, mobToggleW, 16,
                 showMobOnlyAttrs ? VaeIcon.EYE : VaeIcon.EYE_OFF, "生物",
-                showMobOnlyAttrs ? VaeTheme.BG_WARNING : VaeTheme.BG_HEADER,
-                showMobOnlyAttrs ? VaeTheme.ACCENT_GOLD : VaeTheme.BORDER_SUBTLE,
-                showMobOnlyAttrs ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_MUTED, mobHov);
-        if (mobHov) hoveredTooltip = List.of(showMobOnlyAttrs ? "当前显示生物专用属性（点击隐藏）" : "已隐藏仅对生物 AI 生效的属性（点击显示）");
+                showMobOnlyAttrs ? VaeDrawHelper.ButtonTone.WARNING : VaeDrawHelper.ButtonTone.STONE,
+                showMobOnlyAttrs ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_MUTED, mobHov, true);
+        if (mobHov) hoveredTooltip = List.of(showMobOnlyAttrs ? "当前显示怪物专用属性" : "已隐藏怪物专用属性");
 
         listX = winX + 10;
-        listY = curY + 19;
+        listY = curY + 20;
         listW = winW - 20;
         listH = Math.max(40, winY + winH - listY - 8);
-        VaeDrawHelper.drawBox(gg, listX, listY, listW, listH, VaeTheme.BG_PANEL, VaeTheme.BORDER_SUBTLE);
+        VaeDrawHelper.drawRecessedWell(gg, listX, listY, listW, listH);
 
+        int innerX = listX + 2;
+        int innerY = listY + 2;
+        int innerW = listW - 4;
+        int innerH = listH - 4;
         int rowH = 30;
-        int visibleRows = Math.max(1, (listH - 4) / rowH);
+        int visibleRows = Math.max(1, innerH / rowH);
         scrollOffset = Math.max(0, Math.min(scrollOffset, Math.max(0, filtered.size() - visibleRows)));
 
-        enableScaledScissor(gg, listX + 2, listY + 2, listX + listW - 2, listY + listH - 2);
+        enableScaledScissor(gg, innerX, innerY, innerX + innerW, innerY + innerH);
         if (filtered.isEmpty()) {
             scrollbar.reset();
-            VaeDrawHelper.drawText(gg, "无匹配属性", listX + 10, listY + 12, VaeTheme.TEXT_MUTED);
+            VaeDrawHelper.drawText(gg, "无匹配", innerX + 8, innerY + 10, VaeTheme.TEXT_MUTED);
         } else {
-            int cardW = listW - VaeScrollbar.BAR_WIDTH - 9;
+            boolean hasBar = filtered.size() > visibleRows;
+            int rowW = innerW - (hasBar ? VaeScrollbar.BAR_WIDTH + 2 : 0);
             for (int i = 0; i <= visibleRows && (i + scrollOffset) < filtered.size(); i++) {
                 AttributeSemantic sem = filtered.get(i + scrollOffset);
-                int ry = listY + 2 + i * rowH;
-                if (ry >= listY + listH - 2) break;
-                boolean inClip = bodyMy >= listY + 2 && bodyMy < listY + listH - 2;
-                boolean hov = inClip && VaeDrawHelper.hit(bodyMx, bodyMy, listX + 2, ry, cardW, rowH - 2);
+                int ry = innerY + i * rowH;
+                if (ry >= innerY + innerH) break;
+                boolean inClip = bodyMy >= innerY && bodyMy < innerY + innerH;
+                boolean hov = inClip && VaeDrawHelper.hit(bodyMx, bodyMy, innerX, ry, rowW, rowH - 1);
                 boolean addedNow = addedInSession.contains(sem.attributeId().toLowerCase(Locale.ROOT));
                 boolean already = existingIds.contains(sem.attributeId().toLowerCase(Locale.ROOT));
 
-                VaeDrawHelper.drawBox(gg, listX + 2, ry, cardW, rowH - 2,
-                        addedNow ? VaeTheme.BG_SUCCESS : (hov ? VaeTheme.BG_CARD_HOVER : VaeTheme.BG_CARD),
-                        addedNow ? VaeTheme.ACCENT_GREEN : (hov ? VaeTheme.BORDER_HOVER : VaeTheme.BORDER_SUBTLE));
-                gg.fill(listX + 3, ry + 2, listX + 5, ry + rowH - 4, sem.accentColor());
+                int rowBg = addedNow ? VaeTheme.BG_SUCCESS
+                        : hov ? VaeTheme.BG_ROW_HOVER
+                        : ((i + scrollOffset) % 2 == 0 ? VaeTheme.BG_ROW : VaeTheme.BG_ROW_ALT);
+                gg.fill(innerX, ry, innerX + rowW, ry + rowH - 1, rowBg);
+                VaeDrawHelper.drawRowSeparator(gg, innerX, ry + rowH - 1, rowW);
 
-                boolean hasIcon = VaeAttributeIcons.drawAttributeIcon(gg, sem.attributeId(), listX + 8, ry + 8, 12);
-                int textX = hasIcon ? listX + 24 : listX + 10;
+                VaeAttributeIcons.drawAttributeIcon(gg, sem.attributeId(), innerX + 6, ry + 8, 14);
+                int textX = innerX + 25;
 
                 int addBtnW = 24;
-                int addBtnX = listX + 2 + cardW - addBtnW - 5;
-                int textRight = addBtnX - 6;
+                int addBtnX = innerX + rowW - addBtnW - 6;
+                int textRight = addBtnX - 8;
 
                 String locName = AttributeSemanticRegistry.getInstance().getLocalizedName(sem.attributeId());
                 String trimmedName = VaeDrawHelper.trim(locName, Math.max(40, textRight - textX));
@@ -333,31 +334,32 @@ public class AttributePickerModal extends ScaledVaeScreen {
 
                 String ns = namespaceOf(sem.attributeId());
                 String modName = ns.isEmpty() ? "通用" : VaeModMeta.getModDisplayName(ns);
-                int bx = textX + 4 + VaeDrawHelper.textWidth(trimmedName);
-                int bw = VaeDrawHelper.textWidth(modName) + 8;
-                if (bx + bw <= textRight) {
-                    bx += VaeDrawHelper.drawBadge(gg, bx, ry + 2, modName, sem.accentColor()) + 4;
-                }
-                if (sem.percentDisplay() && bx + VaeDrawHelper.textWidth("%") + 8 <= textRight) {
-                    VaeDrawHelper.drawBadge(gg, bx, ry + 2, "%", VaeTheme.ACCENT_CYAN);
+                String meta = " · " + modName + (sem.percentDisplay() ? " · %" : "");
+                int mxPos = textX + VaeDrawHelper.textWidth(trimmedName);
+                if (textRight - mxPos > 24) {
+                    VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(meta, textRight - mxPos), mxPos, ry + 4, VaeTheme.TEXT_MUTED);
                 }
 
                 String desc = VaeDrawHelper.trim(sem.shortDesc(), Math.max(30, textRight - textX));
                 VaeDrawHelper.drawText(gg, desc, textX, ry + 16, VaeTheme.TEXT_MUTED);
 
-                VaeIcon btnIcon = (addedNow || already) ? VaeIcon.CHECK : VaeIcon.ADD;
-                int btnBg = addedNow ? VaeTheme.BG_SUCCESS : already ? VaeTheme.BG_HEADER : VaeTheme.BG_CONTROL;
-                int btnBd = addedNow ? VaeTheme.ACCENT_GREEN : already ? VaeTheme.BORDER_SUBTLE : VaeTheme.ACCENT_GREEN;
-                int btnFg = addedNow ? VaeTheme.ACCENT_GREEN : already ? VaeTheme.TEXT_MUTED : VaeTheme.ACCENT_GREEN;
-                VaeDrawHelper.drawIconButton(gg, addBtnX, ry + 6, addBtnW, 16, btnIcon, 10,
-                        btnBg, btnBd, btnFg, hov && !already && !addedNow);
+                if (already) {
+                    VaeIcon.CHECK.drawCentered(gg, addBtnX + addBtnW * 0.5f, ry + 14.5f, 10f, VaeTheme.TEXT_DISABLED);
+                } else if (addedNow) {
+                    VaeDrawHelper.drawIconButton(gg, addBtnX, ry + 6, addBtnW, 17, VaeIcon.CHECK, 10,
+                            VaeDrawHelper.ButtonTone.SUCCESS, VaeTheme.ACCENT_GREEN, false, true);
+                } else {
+                    VaeDrawHelper.drawIconButton(gg, addBtnX, ry + 6, addBtnW, 17, VaeIcon.ADD, 10,
+                            hov ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
+                            hov ? VaeTheme.BRASS_TEXT : VaeTheme.ACCENT_GREEN, hov, true);
+                }
 
                 if (hov) hoveredTooltip = buildEncyclopediaTooltip(sem);
             }
         }
         disableScaledScissor(gg);
 
-        scrollbar.draw(gg, listX + listW - VaeScrollbar.BAR_WIDTH - 2, listY + 3, listH - 6,
+        scrollbar.draw(gg, innerX + innerW - VaeScrollbar.BAR_WIDTH, innerY, innerH,
                 scrollOffset, visibleRows, filtered.size(), bodyMx, bodyMy);
 
         if (dropdown.isOpen()) {
@@ -372,14 +374,14 @@ public class AttributePickerModal extends ScaledVaeScreen {
     private List<String> buildEncyclopediaTooltip(AttributeSemantic sem) {
         List<String> lines = new ArrayList<>();
         String loc = AttributeSemanticRegistry.getInstance().getLocalizedName(sem.attributeId());
-        lines.add("§b" + loc + " §8(" + sem.attributeId() + ")");
+        lines.add("§6" + loc + " §8(" + sem.attributeId() + ")");
         lines.add("§f" + sem.shortDesc());
-        lines.add("§7推荐算法: §e" + sem.recommendedOperation().getFriendlyLabel()
-                + (sem.percentDisplay() ? " §b[自动以%显示]" : ""));
+        lines.add("§7推荐方式: §e" + sem.recommendedOperation().getFriendlyLabel()
+                + (sem.percentDisplay() ? " [自动按百分比显示]" : ""));
         String bounds = AttributeSemanticRegistry.getInstance().getBoundsText(sem.attributeId());
         if (!bounds.isEmpty()) lines.add("§8" + bounds);
         if (!sem.synonyms().isEmpty()) {
-            lines.add("§8别名: " + String.join(" / ", sem.synonyms().subList(0, Math.min(5, sem.synonyms().size()))));
+            lines.add("§8也可搜: " + String.join(" / ", sem.synonyms().subList(0, Math.min(5, sem.synonyms().size()))));
         }
         return lines;
     }
@@ -410,7 +412,7 @@ public class AttributePickerModal extends ScaledVaeScreen {
             } else if (button == 0) {
                 List<SearchableDropdownOverlay.Option> opts = VaeModMeta.buildModOptions(attrModCounts, "全部模组", true);
                 dropdown.open(modBtnX, modBtnY, modActualW, 18, vWidth, vHeight,
-                        true, "搜索模组…", opts, List.of(), "", activeModFilter, picked -> {
+                        true, "搜模组名或拼音…", opts, List.of(), "", activeModFilter, picked -> {
                             activeModFilter = picked;
                             scrollOffset = 0;
                             refreshFiltered();
@@ -440,18 +442,24 @@ public class AttributePickerModal extends ScaledVaeScreen {
                     return true;
                 }
             }
-            if (VaeDrawHelper.hit(mouseX, mouseY, mobToggleX, mobToggleY, mobToggleW, 15)) {
+            if (VaeDrawHelper.hit(mouseX, mouseY, mobToggleX, mobToggleY, mobToggleW, 16)) {
                 showMobOnlyAttrs = !showMobOnlyAttrs;
                 scrollOffset = 0;
                 refreshFiltered();
                 return true;
             }
-            if (VaeDrawHelper.hit(mouseX, mouseY, listX + 2, listY + 2, listW - VaeScrollbar.BAR_WIDTH - 9, listH - 4)) {
-                int rowH = 30;
-                int visibleRows = Math.max(1, (listH - 4) / rowH);
+            int innerX = listX + 2;
+            int innerY = listY + 2;
+            int innerW = listW - 4;
+            int innerH = listH - 4;
+            int rowH = 30;
+            int visibleRows = Math.max(1, innerH / rowH);
+            boolean hasBar = filtered.size() > visibleRows;
+            int rowW = innerW - (hasBar ? VaeScrollbar.BAR_WIDTH + 2 : 0);
+            if (VaeDrawHelper.hit(mouseX, mouseY, innerX, innerY, rowW, innerH)) {
                 for (int i = 0; i <= visibleRows && (i + scrollOffset) < filtered.size(); i++) {
-                    int ry = listY + 2 + i * rowH;
-                    if (VaeDrawHelper.hit(mouseX, mouseY, listX + 2, ry, listW - VaeScrollbar.BAR_WIDTH - 9, rowH - 2)) {
+                    int ry = innerY + i * rowH;
+                    if (VaeDrawHelper.hit(mouseX, mouseY, innerX, ry, rowW, rowH - 1)) {
                         pick(filtered.get(i + scrollOffset));
                         return true;
                     }
@@ -477,7 +485,7 @@ public class AttributePickerModal extends ScaledVaeScreen {
 
     private void pick(AttributeSemantic sem) {
         if (multiSelect && isAlreadyOnItem(sem.attributeId())) {
-            ClientRuleState.showToast("该属性已在装备列表中");
+            ClientRuleState.showToast("这条属性已经在装备上了");
             return;
         }
         if (!"*".equals(sem.attributeId())) {
@@ -487,7 +495,7 @@ public class AttributePickerModal extends ScaledVaeScreen {
         if (multiSelect) {
             addedInSession.add(sem.attributeId().toLowerCase(Locale.ROOT));
             String name = AttributeSemanticRegistry.getInstance().getLocalizedName(sem.attributeId());
-            ClientRuleState.showToast("+ " + name);
+            ClientRuleState.showToast("已添加 " + name);
         } else {
             this.minecraft.setScreen(parent);
         }

@@ -56,7 +56,6 @@ public final class VaeConfig {
         public final ForgeConfigSpec.BooleanValue preferInstanceModeOnHeldHotkey;
         public final ForgeConfigSpec.BooleanValue showModifiedBadgeInTooltip;
         public final ForgeConfigSpec.BooleanValue useSmoothFont;
-        public final ForgeConfigSpec.BooleanValue backgroundBlur;
         public final ForgeConfigSpec.ConfigValue<String> uiScaleMode;
 
         Client(ForgeConfigSpec.Builder builder) {
@@ -73,9 +72,6 @@ public final class VaeConfig {
             useSmoothFont = builder
                     .comment("Use linear filtering for glyphs rendered from the installed Microsoft YaHei font.")
                     .define("useSmoothFont", true);
-            backgroundBlur = builder
-                    .comment("Blur the world behind editor screens. The editor uses a darker overlay when this is disabled.")
-                    .define("backgroundBlur", true);
             uiScaleMode = builder
                     .comment("UI density/scaling mode: AUTO (adapts cleanly for high GUI scales), STANDARD (1.0x), or COMPACT (more rows visible).")
                     .define("uiScaleMode", "AUTO");

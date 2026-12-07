@@ -2,13 +2,13 @@ package com.vae.model;
 
 public class BatchAction {
     public enum ActionType {
-        SCALE_ATTRIBUTE("倍率缩放属性"),
-        ADD_ATTRIBUTE("批量添加属性"),
-        OFFSET_ATTRIBUTE("统一增减数值"),
-        SET_ATTRIBUTE("统一设为固定值"),
-        REMOVE_ATTRIBUTE("批量移除属性"),
-        SET_NBT_PROPERTY("设定NBT特殊属性"),
-        SCALE_NBT_PROPERTY("倍率缩放NBT特殊属性");
+        SCALE_ATTRIBUTE("按倍率缩放"),
+        ADD_ATTRIBUTE("新增属性"),
+        OFFSET_ATTRIBUTE("统一加减数值"),
+        SET_ATTRIBUTE("设为固定值"),
+        REMOVE_ATTRIBUTE("移除属性"),
+        SET_NBT_PROPERTY("改耐久/特色"),
+        SCALE_NBT_PROPERTY("缩放耐久/特色");
 
         private final String displayName;
 

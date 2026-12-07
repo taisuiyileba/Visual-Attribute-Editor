@@ -1,11 +1,49 @@
+# Gradle (keep the wrapper so a fresh clone can build)
 .gradle/
 build/
+out/
+
+# Forge / Minecraft run directories and logs
 run/
-run-client/
-run-server/
-run-data/
+run-*/
+crash-reports/
+logs/
+*.log
+usernamecache.json
+
+# Release build artifacts and CurseForge upload receipts (keep tracked release assets)
+/release/curseforge-*.json
+/release/*.tmp
+/release/*.jar
+/release/*.zip
+/release/SHA256SUMS.txt
+
+# Local publishing credentials
+/api_tokens.json
+/api_tokens.md
+/.env
+/.env.*
+
+# Python tooling
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# IDEs and editors
 .idea/
 *.iml
-out/
-logs/
-crash-reports/
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+.factorypath
+
+# OS generated files
+.DS_Store
+Thumbs.db
+desktop.ini

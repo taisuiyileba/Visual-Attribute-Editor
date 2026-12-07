@@ -12,8 +12,8 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * Reusable anchored dropdown overlay with optional live pinyin search and collapsible secondary section.
- * Eliminates tedious click-cycling across mod filters, equipment slots, and reset pickers.
+ * Reusable anchored dropdown overlay styled as a solid deepslate floating slab
+ * with optional live pinyin search and collapsible secondary section.
  */
 final class SearchableDropdownOverlay {
     private static final int ROW_H = 22;
@@ -149,67 +149,72 @@ final class SearchableDropdownOverlay {
         updateListBounds();
         gg.pose().pushPose();
         gg.pose().translate(0, 0, 260);
-        VaeDrawHelper.drawBox(gg, x, y, w, h, VaeTheme.BG_FLOATING, VaeTheme.BORDER_ACCENT);
+        VaeDrawHelper.drawFloatingFrame(gg, x, y, w, h);
 
         if (searchable && searchBox != null) {
-            VaeDrawHelper.drawBox(gg, x + 5, y + 5, w - 10, 20, VaeTheme.BG_INPUT, VaeTheme.BORDER_DEFAULT);
-            VaeIcon.SEARCH.draw(gg, x + 9, y + 10, 10, VaeTheme.TEXT_MUTED);
+            VaeDrawHelper.drawRecessedWell(gg, x + 5, y + 5, w - 10, 20, VaeTheme.BG_INPUT, searchBox.isFocused());
+            VaeIcon.SEARCH.drawCentered(gg, x + 13.5f, y + 15f, 10f, VaeTheme.TEXT_MUTED);
             searchBox.setWidth(Math.max(20, w - (searchBox.getValue().isEmpty() ? 30 : 46)));
             searchBox.render(gg, mx, my, partialTick);
             if (!searchBox.getValue().isEmpty()) {
                 boolean clrHov = VaeDrawHelper.hit(mx, my, x + w - 22, y + 7, 16, 16);
-                VaeIcon.CLOSE.draw(gg, x + w - 19, y + 10, 10, clrHov ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_MUTED);
+                VaeIcon.CLOSE.drawCentered(gg, x + w - 14f, y + 15f, 9f, clrHov ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_MUTED);
             }
         }
 
         int visibleCount = Math.max(1, listH / ROW_H);
         scroll = Mth.clamp(scroll, 0, Math.max(0, visibleRows.size() - visibleCount));
 
+        gg.fill(listX, listY, listX + listW, listY + listH, VaeTheme.BG_WELL);
         screen.enableScaledScissor(gg, listX, listY, listX + listW, listY + listH);
         if (visibleRows.isEmpty()) {
-            VaeDrawHelper.drawText(gg, "无匹配项", listX + 6, listY + 6, VaeTheme.TEXT_MUTED);
+            VaeDrawHelper.drawText(gg, "没有找到匹配项", listX + 6, listY + 6, VaeTheme.TEXT_MUTED);
         } else {
             int rowY = listY;
-            int rowW = listW - (visibleRows.size() > visibleCount ? VaeScrollbar.BAR_WIDTH + 3 : 0);
+            int rowW = listW - (visibleRows.size() > visibleCount ? VaeScrollbar.BAR_WIDTH + 2 : 0);
             for (int i = scroll; i < visibleRows.size() && rowY < listY + listH; i++) {
                 DisplayRow row = visibleRows.get(i);
                 int rh = row.height();
                 boolean inClip = my >= listY && my < Math.min(rowY + rh, listY + listH);
                 boolean hov = inClip && VaeDrawHelper.hit(mx, my, listX, rowY, rowW, rh - 1);
                 if (row.toggleSecondary()) {
-                    gg.fill(listX, rowY + rh - 2, listX + rowW, rowY + rh - 1, VaeTheme.BORDER_SUBTLE);
+                    gg.fill(listX, rowY, listX + rowW, rowY + rh - 1, hov ? VaeTheme.BG_ROW_HOVER : VaeTheme.BG_HEADER);
+                    VaeDrawHelper.drawRowSeparator(gg, listX, rowY + rh - 1, rowW);
                     boolean expanded = secondaryExpanded || (searchBox != null && !searchBox.getValue().isBlank());
-                    (expanded ? VaeIcon.CHEVRON_DOWN : VaeIcon.CHEVRON_RIGHT).draw(gg, listX + 4, rowY + 6, 8,
-                            hov ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_MUTED);
+                    (expanded ? VaeIcon.CHEVRON_DOWN : VaeIcon.CHEVRON_RIGHT).drawCentered(gg, listX + 9f, rowY + rh * 0.5f, 8f,
+                            hov ? VaeTheme.BRASS_TEXT : VaeTheme.TEXT_MUTED);
                     VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(secondaryLabel + " (" + secondaryOptions.size() + ")", rowW - 18),
-                            listX + 15, rowY + 5, hov ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_MUTED);
+                            listX + 16, rowY + 5, hov ? VaeTheme.BRASS_TEXT : VaeTheme.TEXT_MUTED);
                 } else if (row.option() != null) {
                     Option opt = row.option();
                     boolean sel = opt.id().equals(selectedId);
-                    if (sel || hov) {
-                        VaeDrawHelper.drawBox(gg, listX, rowY, rowW, rh - 1,
-                                sel ? (hov ? VaeTheme.BG_CARD_SELECTED_HOVER : VaeTheme.BG_CARD_SELECTED) : VaeTheme.BG_CARD_HOVER,
-                                sel ? VaeTheme.BORDER_ACCENT : VaeTheme.BORDER_HOVER);
+                    int bg = sel ? (hov ? VaeTheme.BRASS_SEL_HOVER : VaeTheme.BRASS_SELECTED)
+                            : (hov ? VaeTheme.BG_ROW_HOVER : (i % 2 == 0 ? VaeTheme.BG_ROW : VaeTheme.BG_ROW_ALT));
+                    gg.fill(listX, rowY, listX + rowW, rowY + rh - 1, bg);
+                    if (sel) {
+                        gg.fill(listX, rowY, listX + rowW, rowY + 1, VaeTheme.BRASS_BORDER);
+                        gg.fill(listX, rowY + rh - 2, listX + rowW, rowY + rh - 1, VaeTheme.BRASS_BORDER);
+                    } else {
+                        VaeDrawHelper.drawRowSeparator(gg, listX, rowY + rh - 1, rowW);
                     }
-                    gg.fill(listX + 2, rowY + 4, listX + 4, rowY + rh - 5, opt.accentColor());
                     int checkW = sel ? 14 : 0;
                     int badgeW = opt.badge().isEmpty() ? 0 : VaeDrawHelper.textWidth(opt.badge()) + 8;
-                    int textMaxW = Math.max(30, rowW - 12 - badgeW - checkW);
+                    int textMaxW = Math.max(30, rowW - 10 - badgeW - checkW);
                     boolean hasSub = !opt.sublabel().isEmpty();
                     if (hasSub) {
                         VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(opt.label(), textMaxW),
-                                listX + 8, rowY + 2, sel ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY);
+                                listX + 6, rowY + 2, sel ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY);
                         VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(opt.sublabel(), textMaxW),
-                                listX + 8, rowY + 12, VaeTheme.TEXT_MUTED);
+                                listX + 6, rowY + 12, VaeTheme.TEXT_MUTED);
                     } else {
                         VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(opt.label(), textMaxW),
-                                listX + 8, rowY + 6, sel ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY);
+                                listX + 6, rowY + 6, sel ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY);
                     }
                     if (!opt.badge().isEmpty()) {
                         VaeDrawHelper.drawText(gg, opt.badge(), listX + rowW - badgeW - checkW + 2, rowY + 6, VaeTheme.TEXT_MUTED);
                     }
                     if (sel) {
-                        VaeIcon.CHECK.draw(gg, listX + rowW - 13, rowY + (rh - 9) / 2, 9, VaeTheme.BORDER_ACCENT_BRIGHT);
+                        VaeIcon.CHECK.drawCentered(gg, listX + rowW - 8.5f, rowY + (rh - 1) * 0.5f, 9f, VaeTheme.BRASS_TEXT);
                     }
                 }
                 rowY += rh;

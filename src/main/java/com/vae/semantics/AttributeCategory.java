@@ -1,12 +1,12 @@
 package com.vae.semantics;
 
 public enum AttributeCategory {
-    COMBAT("物理战斗", 0xFFE5534B),
-    DEFENSE("防御生存", 0xFF3FB950),
-    MAGIC("魔法元素", 0xFFA371F7),
-    MOBILITY("机动探索", 0xFF58A6FF),
-    UTILITY_NBT("工具与NBT", 0xFFD29922),
-    OTHER("其他属性", 0xFF8B949E);
+    COMBAT("战斗", 0xFFD97268),
+    DEFENSE("防御与生命", 0xFF82C478),
+    MAGIC("魔法", 0xFFB896D8),
+    MOBILITY("移动与探索", 0xFFD49A6A),
+    UTILITY_NBT("实用", 0xFFE0B25A),
+    OTHER("其他", 0xFF948B80);
 
     private final String displayName;
     private final int accentColor;

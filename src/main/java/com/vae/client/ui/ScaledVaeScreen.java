@@ -11,11 +11,11 @@ import net.minecraft.network.chat.Component;
  * - Consistent UI proportions locked to Vanilla GUI Scale 4 regardless of the player's vanilla GUI scale setting
  * - Automatic mouse coordinate & Scissor coordinate translation
  * - Frame-accurate VaeSmoothFont physical DPI preparation
+ * - Clean vanilla-style warm charcoal backdrop dimming (no frosted-glass blur)
  */
 public abstract class ScaledVaeScreen extends Screen {
     static final double REFERENCE_GUI_SCALE = 4.0;
 
-    private final VaeBackgroundBlur backgroundBlur = new VaeBackgroundBlur();
     protected float uiScale = 1.0f;
     protected int vWidth;
     protected int vHeight;
@@ -109,8 +109,7 @@ public abstract class ScaledVaeScreen extends Screen {
 
     @Override
     public final void render(GuiGraphics gg, int mouseX, int mouseY, float partialTick) {
-        boolean blurred = backgroundBlur.render(gg);
-        gg.fill(0, 0, width, height, blurred ? VaeTheme.BACKGROUND_DIM : VaeTheme.BACKGROUND_FALLBACK_DIM);
+        gg.fillGradient(0, 0, width, height, VaeTheme.BACKDROP_TOP, VaeTheme.BACKDROP_BOT);
         float effPhys = (float) (Minecraft.getInstance().getWindow().getGuiScale() * uiScale);
         VaeSmoothFont.getInstance().prepare(effPhys);
 
@@ -124,12 +123,6 @@ public abstract class ScaledVaeScreen extends Screen {
         renderScaled(gg, vmx, vmy, partialTick);
         gg.flush();
         gg.pose().popPose();
-    }
-
-    @Override
-    public void removed() {
-        backgroundBlur.close();
-        super.removed();
     }
 
     protected void renderWidgetsScaled(GuiGraphics gg, int vmx, int vmy, float partialTick) {
