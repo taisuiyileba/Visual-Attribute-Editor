@@ -20,6 +20,8 @@ import com.vae.engine.RuleEngine;
 import com.vae.model.AttributeOperationMode;
 import com.vae.model.AttributeRuleAction;
 import com.vae.model.AttributeRuleEntry;
+import com.vae.model.BatchAction;
+import com.vae.model.BatchRule;
 import com.vae.model.ItemGlobalRule;
 import com.vae.model.NbtPropertyRule;
 import com.vae.model.RulePreset;
@@ -37,6 +39,7 @@ import com.vae.semantics.PinyinSearchHelper;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -62,30 +65,59 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
-public class MainWorkbenchScreen extends ScaledVaeScreen {
-    private static final int GAP = 10;
+/**
+ * Unified 3-Workspace Anvil Calibration Workbench (Dark Deepslate Workshop style):
+ * - Top shell bar hosts the 3 primary workspaces cleanly on the left
+ *   (装备编辑 | 批量调校 | 规则账本) and global history/preferences on the right.
+ * - Workspace 1 (装备编辑): 3-tab source browser (我的装备 / 全部 / 已改), focal Anvil
+ *   Calibration stage with vanilla baseline anchor ticks & piecewise practical sliders,
+ *   clickable batch provenance links, Tab-chained inline numeric input, Unified Live Inspector
+ *   (Tooltip + Combat Impact side by side), and 3-way Save & Continue protection.
+ * - Workspace 2 (批量调校): Embedded Live Split-Pane Batch Studio (no 4-step blind wizard).
+ * - Workspace 3 (规则账本): Embedded Structured Rules, Templates & Safety Ledger.
+ */
+public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioPanel.Host, RuleLedgerPanel.Host {
+    private static final int GAP = 8;
+    private static final int TOP_BAR_H = 30;
+    private static final int BOTTOM_BAR_H = 33;
     private static final int ITEM_ROW = 28;
+    private static final int SECTION_ROW = 18;
     private static final int EDITOR_ROW = 46;
     private static final int ROW_CONTROLS_Y = 22;
     private static final int ROW_CONTROL_H = 17;
     private static final int STEPPER_W = 16;
     private static final long SYNC_TIMEOUT_MS = 5000;
     private static final int MAX_DRAFT_UNDO = 40;
-    private static final String[] MULTIPLIERS = {"0.5", "0.8", "1.25", "1.5", "2"};
-    private static final String[][] ITEM_CATEGORIES = {
+
+    private static final String[][] SCALE_OPTIONS = {
+            {"0.5", "×0.5", "减半削弱"},
+            {"0.8", "×0.8", "温和下调"},
+            {"1.25", "×1.25", "小幅增强"},
+            {"1.5", "×1.5", "显著强化"},
+            {"2", "×2", "翻倍强化"}
+    };
+
+    private static final String[][] CATALOG_CATEGORIES = {
             {ItemClassifier.CAT_ALL, "全部"}, {ItemClassifier.CAT_MELEE_ALL, "近战"},
             {ItemClassifier.CAT_RANGED_MAGIC, "法术"}, {ItemClassifier.CAT_ARMOR_ALL, "护甲"},
             {ItemClassifier.CAT_CURIOS_ALL, "饰品"}, {ItemClassifier.CAT_TOOLS, "工具"},
-            {ItemClassifier.CAT_COMPAT_SPECIAL, "特色"}, {ItemClassifier.CAT_MODIFIED, "已改"}
+            {ItemClassifier.CAT_COMPAT_SPECIAL, "特色"}
     };
 
+    private Workspace workspace = Workspace.EDITOR;
+    private SourceTab sourceTab = SourceTab.MY_GEAR;
     private boolean compactMode;
     private boolean instanceMode;
     private boolean advancedMode;
     private boolean libraryOpen;
-    private boolean analysisOpen = true;
-    private View view = View.EDITOR;
-    private boolean moreOpen;
+    private boolean inspectorOpen = true;
+    private EditorNarrowView narrowView = EditorNarrowView.EDITOR;
+
+    private boolean settingsOpen;
+    private boolean presetDropdownOpen;
+    private boolean scaleMenuOpen;
+    private int presetScroll;
+    @Nullable
     private Confirmation confirmation;
     private boolean itemTooltip;
     private boolean initialized;
@@ -100,13 +132,12 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
     private SlotTarget activeSlot = SlotTarget.parse("vanilla:mainhand");
     private List<SlotTarget> availableSlots = List.of();
 
-    // Left browser state
+    // Left source browser state
     private VaeEditBox itemSearchBox;
-    private String activeCategory = ItemClassifier.CAT_MELEE_ALL;
+    private String activeCategory = ItemClassifier.CAT_ALL;
     private String activeModFilter = "";
-    private boolean onlyInventoryFilter = false;
     private final Map<String, Integer> modItemCounts = new LinkedHashMap<>();
-    private List<BrowserItem> filteredItems = List.of();
+    private List<BrowserEntry> browserEntries = List.of();
     private int itemScroll = 0;
 
     // Center editor draft state
@@ -135,18 +166,21 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
     @Nullable
     private EditBox inlineNumberBox;
     private int inlineRowIndex = -1;
+    private int pendingInlineOpenIdx = -1;
 
-    private boolean presetDropdownOpen = false;
-    private int presetScroll;
     private int draftChanges;
     private String awaitingSave;
     private long saveStarted;
+    @Nullable
+    private Runnable pendingAfterSave;
     private Map<String, RowState> loadedRows = Map.of();
     private final Set<AttributeCategory> collapsedGroups = EnumSet.noneOf(AttributeCategory.class);
     private boolean nbtCollapsed;
     private final List<EditorLine> editorLines = new ArrayList<>();
     private final WorkbenchAnalysis analysis = new WorkbenchAnalysis();
     private final SearchableDropdownOverlay dropdown = new SearchableDropdownOverlay();
+    private final BatchStudioPanel batchStudio = new BatchStudioPanel(this);
+    private final RuleLedgerPanel ruleLedger = new RuleLedgerPanel(this);
 
     private int winX, winY, winW, winH;
     private int leftX, leftW, centerX, centerW, rightX, rightW, bodyY, bodyH;
@@ -156,6 +190,8 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
     private int libraryListY, libraryListH, editorListTop, editorListBottom;
     private ButtonRect modBtnRect;
     private ButtonRect slotBtnRect;
+    private ButtonRect presetBtnRect;
+    private ButtonRect scaleBtnRect;
 
     private final List<ButtonRect> topButtons = new ArrayList<>();
     private final List<ButtonRect> bottomButtons = new ArrayList<>();
@@ -167,10 +203,11 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
     private final List<SpellRowHitZone> activeSpellZones = new ArrayList<>();
 
     private MainWorkbenchScreen(ItemStack initialStack, int invSlot, String curioSlotId, int curioSlotIndex,
-                                boolean compact, boolean preferInstance) {
+                                boolean compact, boolean preferInstance, SourceTab initialSource) {
         super(Component.literal("可视化属性编辑器"));
         this.compactMode = compact;
         this.libraryOpen = !compact;
+        this.sourceTab = initialSource;
         this.boundInventorySlot = invSlot;
         this.boundCurioSlotId = curioSlotId != null ? curioSlotId : "";
         this.boundCurioSlotIndex = curioSlotIndex;
@@ -186,11 +223,14 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
 
     public static MainWorkbenchScreen openFullConsole() {
         Minecraft mc = Minecraft.getInstance();
-        ItemStack held = mc.player != null ? mc.player.getMainHandItem() : ItemStack.EMPTY;
+        LocalPlayer p = mc.player;
+        ItemStack held = p != null ? p.getMainHandItem() : ItemStack.EMPTY;
         if (!held.isEmpty()) {
-            return new MainWorkbenchScreen(held, EditInstanceStackC2SPacket.SLOT_MAINHAND, "", -1, false, false);
+            return new MainWorkbenchScreen(held, EditInstanceStackC2SPacket.SLOT_MAINHAND, "", -1, false, false, SourceTab.MY_GEAR);
         }
-        return new MainWorkbenchScreen(new ItemStack(Items.DIAMOND_SWORD), -999, "", -1, false, false);
+        boolean hasAnyGear = p != null && (!CuriosBridge.getEquippedCurios(p).isEmpty() || !p.getInventory().isEmpty());
+        return new MainWorkbenchScreen(new ItemStack(Items.DIAMOND_SWORD), -999, "", -1, false, false,
+                hasAnyGear ? SourceTab.MY_GEAR : SourceTab.ALL_ITEMS);
     }
 
     public static MainWorkbenchScreen forInventoryItem(ItemStack stack, int invSlot, boolean quickCompact) {
@@ -198,7 +238,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         if (InstanceNbtEditor.hasInstanceSnapshot(stack)) {
             preferInst = true;
         }
-        return new MainWorkbenchScreen(stack, invSlot, "", -1, quickCompact, preferInst);
+        return new MainWorkbenchScreen(stack, invSlot, "", -1, quickCompact, preferInst, SourceTab.MY_GEAR);
     }
 
     public static MainWorkbenchScreen forCurioItem(ItemStack stack, String curioSlotId, int curioSlotIndex, boolean quickCompact) {
@@ -206,11 +246,11 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         if (InstanceNbtEditor.hasInstanceSnapshot(stack)) {
             preferInst = true;
         }
-        return new MainWorkbenchScreen(stack, -999, curioSlotId, curioSlotIndex, quickCompact, preferInst);
+        return new MainWorkbenchScreen(stack, -999, curioSlotId, curioSlotIndex, quickCompact, preferInst, SourceTab.MY_GEAR);
     }
 
     public static MainWorkbenchScreen forGlobalItem(ItemStack stack) {
-        return new MainWorkbenchScreen(stack, -999, "", -1, false, false);
+        return new MainWorkbenchScreen(stack, -999, "", -1, false, false, SourceTab.ALL_ITEMS);
     }
 
     private boolean hasBoundLiveStack() {
@@ -221,17 +261,20 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
     protected void init() {
         closeInlineBox(true);
         dropdown.close();
+        batchStudio.closePopups();
+        ruleLedger.closePopups();
         computeUiScale();
+
         String query = itemSearchBox != null ? itemSearchBox.getValue() : "";
         itemSearchBox = new VaeEditBox(0, 0, 100, 16, Component.literal("搜索物品"));
         itemSearchBox.setFrameVisible(false);
-        itemSearchBox.setHint(Component.literal("搜索…")
+        itemSearchBox.setHint(Component.literal("搜索物品或拼音…")
                 .withStyle(style -> style.withColor(VaeTheme.TEXT_MUTED & 0xFFFFFF)));
         itemSearchBox.setMaxLength(128);
         itemSearchBox.setValue(query);
         itemSearchBox.setResponder(s -> {
             itemScroll = 0;
-            refreshFilteredItems();
+            refreshBrowserEntries();
         });
         addRenderableWidget(itemSearchBox);
         computeLayout();
@@ -242,14 +285,21 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         } else if (draftChanges == 0 && awaitingSave == null) {
             reloadEditorRows();
         }
-        refreshFilteredItems();
+        refreshBrowserEntries();
 
         ClientRuleState.setOnSyncListener(() -> {
             if (this.minecraft == null || this.minecraft.screen != this) return;
-            refreshFilteredItems();
+            refreshBrowserEntries();
             analysis.invalidate();
             boolean saved = awaitingSave != null && awaitingSave.equals(ClientRuleState.getActiveToast());
             if (saved) awaitingSave = null;
+            if (saved && pendingAfterSave != null) {
+                Runnable next = pendingAfterSave;
+                pendingAfterSave = null;
+                draftChanges = 0;
+                next.run();
+                return;
+            }
             if (saved || (draftChanges == 0 && inlineNumberBox == null && awaitingSave == null)) {
                 ItemStack refreshed = resolveClientBoundStack();
                 if (instanceMode && !refreshed.isEmpty() && refreshed.is(selectedStack.getItem())) {
@@ -261,31 +311,45 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
     }
 
     private void computeLayout() {
-        winW = Math.min(compactMode ? 680 : 1100, vWidth - 2 * GAP);
-        winH = Math.min(compactMode ? 400 : 650, vHeight - 2 * GAP);
+        boolean singleQuick = compactMode && workspace == Workspace.EDITOR;
+        winW = Math.min(singleQuick ? 660 : 1080, vWidth - 2 * GAP);
+        winH = Math.min(singleQuick ? 400 : 650, vHeight - 2 * GAP);
         winX = (vWidth - winW) / 2;
         winY = (vHeight - winH) / 2;
-        bodyY = winY + 42;
-        bodyH = winH - 78;
+
+        bodyY = winY + TOP_BAR_H + 4;
+        bodyH = winH - TOP_BAR_H - (workspace == Workspace.EDITOR ? BOTTOM_BAR_H : 4) - 4;
+
         int contentW = winW - 2 * GAP;
-        int available = contentW - 310;
-        boolean dockLibrary = libraryOpen && available >= 136 + GAP;
-        boolean dockAnalysis = analysisOpen && available >= (dockLibrary ? 136 + GAP : 0) + 164 + GAP;
-        if ((view == View.LIBRARY && dockLibrary) || (view == View.ANALYSIS && dockAnalysis)) view = View.EDITOR;
-        showLibrary = view == View.LIBRARY || (view == View.EDITOR && dockLibrary);
-        showRightPanel = view == View.ANALYSIS || (view == View.EDITOR && dockAnalysis);
-        showEditor = view == View.EDITOR;
+        int available = contentW - 292;
+        boolean dockLibrary = workspace == Workspace.EDITOR && libraryOpen && available >= 142 + GAP;
+        boolean dockInspector = workspace == Workspace.EDITOR && inspectorOpen
+                && available >= (dockLibrary ? 142 + GAP : 0) + 162 + GAP;
+
+        if ((narrowView == EditorNarrowView.LIBRARY && dockLibrary)
+                || (narrowView == EditorNarrowView.INSPECTOR && dockInspector)) {
+            narrowView = EditorNarrowView.EDITOR;
+        }
+
+        showLibrary = workspace == Workspace.EDITOR
+                && (narrowView == EditorNarrowView.LIBRARY || (narrowView == EditorNarrowView.EDITOR && dockLibrary));
+        showRightPanel = workspace == Workspace.EDITOR
+                && (narrowView == EditorNarrowView.INSPECTOR || (narrowView == EditorNarrowView.EDITOR && dockInspector));
+        showEditor = workspace == Workspace.EDITOR && narrowView == EditorNarrowView.EDITOR;
+
         leftX = winX + GAP;
-        leftW = showLibrary ? (showEditor ? Mth.clamp(contentW * 21 / 100, 136,
-                available - GAP - (dockAnalysis ? 164 + GAP : 0)) : contentW) : 0;
-        rightW = showRightPanel ? (showEditor ? Mth.clamp(contentW * 27 / 100, 164,
-                available - (showLibrary ? leftW + GAP : 0) - GAP) : contentW) : 0;
+        leftW = showLibrary ? (showEditor ? Mth.clamp(contentW * 23 / 100, 142,
+                Math.max(142, available - GAP - (dockInspector ? 162 + GAP : 0))) : contentW) : 0;
+        rightW = showRightPanel ? (showEditor ? Mth.clamp(contentW * 28 / 100, 162,
+                Math.max(162, available - (showLibrary ? leftW + GAP : 0) - GAP)) : contentW) : 0;
         centerX = leftX + (showLibrary && showEditor ? leftW + GAP : 0);
         centerW = contentW - (showLibrary && showEditor ? leftW + GAP : 0)
                 - (showRightPanel && showEditor ? rightW + GAP : 0);
         rightX = leftX + contentW - rightW;
+
         if (itemSearchBox != null) {
             itemSearchBox.visible = showLibrary;
+            itemSearchBox.active = showLibrary;
             itemSearchBox.setX(leftX + 18);
             itemSearchBox.setY(bodyY + 26);
             itemSearchBox.setWidth(Math.max(1, leftW - 38));
@@ -343,58 +407,130 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         return ItemStack.EMPTY;
     }
 
-    private void refreshFilteredItems() {
+    private void refreshBrowserEntries() {
         String query = itemSearchBox != null ? itemSearchBox.getValue() : "";
-        List<BrowserItem> source = new ArrayList<>();
-        if (onlyInventoryFilter && Minecraft.getInstance().player != null) {
-            LocalPlayer player = Minecraft.getInstance().player;
-            for (CuriosBridge.EquippedCurio curio : CuriosBridge.getEquippedCurios(player)) {
-                SlotTarget curioSlot = SlotTarget.ofCurio(curio.slotId());
-                source.add(new BrowserItem(curio.stack(), -999, curio.slotId(), curio.index(),
-                        curioSlot, curioSlot.getDisplayName()));
-            }
-            for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
-                ItemStack s = player.getInventory().getItem(i);
-                if (!s.isEmpty()) {
-                    String tag = i == player.getInventory().selected ? "手持"
-                            : i >= 36 && i <= 39 ? "穿戴"
-                            : i == 40 ? "副手" : "";
-                    source.add(new BrowserItem(s.copy(), i, "", -1, null, tag));
+        List<BrowserEntry> entries = new ArrayList<>();
+        RuleEngine engine = RuleEngine.getInstance();
+        LocalPlayer player = Minecraft.getInstance().player;
+
+        if (sourceTab == SourceTab.MY_GEAR) {
+            List<BrowserItem> equipped = new ArrayList<>();
+            List<BrowserItem> bag = new ArrayList<>();
+            if (player != null) {
+                ItemStack main = player.getMainHandItem();
+                if (!main.isEmpty()) {
+                    equipped.add(new BrowserItem(main.copy(), EditInstanceStackC2SPacket.SLOT_MAINHAND, "", -1, null, "主手"));
+                }
+                ItemStack off = player.getOffhandItem();
+                if (!off.isEmpty()) {
+                    equipped.add(new BrowserItem(off.copy(), EditInstanceStackC2SPacket.SLOT_OFFHAND, "", -1,
+                            SlotTarget.parse("vanilla:offhand"), "副手"));
+                }
+                String[] armorLabels = {"靴子", "护腿", "胸甲", "头盔"};
+                for (int i = 39; i >= 36; i--) {
+                    ItemStack armor = player.getInventory().getItem(i);
+                    if (!armor.isEmpty()) {
+                        equipped.add(new BrowserItem(armor.copy(), i, "", -1, null, armorLabels[i - 36]));
+                    }
+                }
+                for (CuriosBridge.EquippedCurio curio : CuriosBridge.getEquippedCurios(player)) {
+                    SlotTarget curioSlot = SlotTarget.ofCurio(curio.slotId());
+                    equipped.add(new BrowserItem(curio.stack().copy(), -999, curio.slotId(), curio.index(),
+                            curioSlot, curioSlot.getDisplayName()));
+                }
+                int selectedHotbar = player.getInventory().selected;
+                for (int i = 0; i < 36; i++) {
+                    if (i == selectedHotbar) continue;
+                    ItemStack s = player.getInventory().getItem(i);
+                    if (!s.isEmpty()) {
+                        bag.add(new BrowserItem(s.copy(), i, "", -1, null, i < 9 ? "快捷栏" : "背包"));
+                    }
                 }
             }
-        } else {
+            List<BrowserItem> eqFiltered = filterByQuery(equipped, query);
+            List<BrowserItem> bagFiltered = filterByQuery(bag, query);
+            if (!eqFiltered.isEmpty()) {
+                entries.add(BrowserEntry.header("手持与穿戴 (" + eqFiltered.size() + ")"));
+                for (BrowserItem item : eqFiltered) entries.add(BrowserEntry.item(item));
+            }
+            if (!bagFiltered.isEmpty()) {
+                entries.add(BrowserEntry.header("背包 (" + bagFiltered.size() + ")"));
+                for (BrowserItem item : bagFiltered) entries.add(BrowserEntry.item(item));
+            }
+        } else if (sourceTab == SourceTab.MODIFIED) {
+            List<BrowserItem> instModified = new ArrayList<>();
+            if (player != null) {
+                for (CuriosBridge.EquippedCurio curio : CuriosBridge.getEquippedCurios(player)) {
+                    if (InstanceNbtEditor.hasInstanceSnapshot(curio.stack())) {
+                        SlotTarget cs = SlotTarget.ofCurio(curio.slotId());
+                        instModified.add(new BrowserItem(curio.stack().copy(), -999, curio.slotId(), curio.index(), cs, "单件 · " + cs.getDisplayName()));
+                    }
+                }
+                for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+                    ItemStack s = player.getInventory().getItem(i);
+                    if (!s.isEmpty() && InstanceNbtEditor.hasInstanceSnapshot(s)) {
+                        instModified.add(new BrowserItem(s.copy(), i, "", -1, null, "单件修改"));
+                    }
+                }
+            }
+            List<BrowserItem> globalModified = new ArrayList<>();
             for (Item item : ForgeRegistries.ITEMS.getValues()) {
                 if (item == Items.AIR) continue;
-                source.add(new BrowserItem(new ItemStack(item), -999, "", -1, null, ""));
+                if (engine.isItemModified(item)) {
+                    globalModified.add(new BrowserItem(new ItemStack(item), -999, "", -1, null, ""));
+                }
             }
-        }
-
-        List<BrowserItem> out = new ArrayList<>();
-        RuleEngine engine = RuleEngine.getInstance();
-        for (BrowserItem item : source) {
-            ItemStack stack = item.stack();
-            ResourceLocation id = ForgeRegistries.ITEMS.getKey(stack.getItem());
-            if (id == null) continue;
-            if (!activeModFilter.isEmpty() && !activeModFilter.equals(id.getNamespace())) continue;
-            if (!ItemClassifier.CAT_ALL.equals(activeCategory)) {
-                boolean matches = ItemClassifier.CAT_MODIFIED.equals(activeCategory)
-                        ? engine.isItemModified(stack.getItem()) || InstanceNbtEditor.hasInstanceSnapshot(stack)
-                        : ItemClassifier.classify(stack).contains(activeCategory);
-                if (!matches) continue;
+            globalModified.sort(Comparator.comparing(i -> i.stack().getHoverName().getString()));
+            List<BrowserItem> instFiltered = filterByQuery(instModified, query);
+            List<BrowserItem> globFiltered = filterByQuery(globalModified, query);
+            if (!instFiltered.isEmpty()) {
+                entries.add(BrowserEntry.header("单件铭刻 (" + instFiltered.size() + ")"));
+                for (BrowserItem item : instFiltered) entries.add(BrowserEntry.item(item));
             }
-            String hover = stack.getHoverName().getString();
-            String modDisplay = VaeModMeta.getModDisplayName(id.getNamespace());
-            if (!PinyinSearchHelper.matches(query, List.of(), hover, id.toString(), id.getNamespace(), modDisplay)) {
-                continue;
+            if (!globFiltered.isEmpty()) {
+                if (!instFiltered.isEmpty()) entries.add(BrowserEntry.header("同类规则 (" + globFiltered.size() + ")"));
+                for (BrowserItem item : globFiltered) entries.add(BrowserEntry.item(item));
             }
-            out.add(item);
-        }
-        if (!onlyInventoryFilter) {
+        } else {
+            List<BrowserItem> out = new ArrayList<>();
+            for (Item item : ForgeRegistries.ITEMS.getValues()) {
+                if (item == Items.AIR) continue;
+                ItemStack stack = new ItemStack(item);
+                ResourceLocation id = ForgeRegistries.ITEMS.getKey(item);
+                if (id == null) continue;
+                if (!activeModFilter.isEmpty() && !activeModFilter.equals(id.getNamespace())) continue;
+                if (!ItemClassifier.CAT_ALL.equals(activeCategory)) {
+                    if (!ItemClassifier.classify(stack).contains(activeCategory)) continue;
+                }
+                String hover = stack.getHoverName().getString();
+                String modDisplay = VaeModMeta.getModDisplayName(id.getNamespace());
+                if (!PinyinSearchHelper.matches(query, List.of(), hover, id.toString(), id.getNamespace(), modDisplay)) {
+                    continue;
+                }
+                out.add(new BrowserItem(stack, -999, "", -1, null, ""));
+            }
             out.sort(Comparator
                     .comparing((BrowserItem item) -> !engine.isItemModified(item.stack().getItem()))
                     .thenComparing(item -> item.stack().getHoverName().getString()));
+            for (BrowserItem item : out) entries.add(BrowserEntry.item(item));
         }
-        this.filteredItems = out;
+
+        this.browserEntries = entries;
+    }
+
+    private List<BrowserItem> filterByQuery(List<BrowserItem> source, String query) {
+        if (query == null || query.isBlank()) return source;
+        List<BrowserItem> out = new ArrayList<>();
+        for (BrowserItem item : source) {
+            ResourceLocation id = ForgeRegistries.ITEMS.getKey(item.stack().getItem());
+            String idStr = id != null ? id.toString() : "";
+            String ns = id != null ? id.getNamespace() : "";
+            String modDisplay = VaeModMeta.getModDisplayName(ns);
+            if (PinyinSearchHelper.matches(query, List.of(), item.stack().getHoverName().getString(), idStr, ns, modDisplay, item.badge())) {
+                out.add(item);
+            }
+        }
+        return out;
     }
 
     private void reloadEditorRows() {
@@ -440,6 +576,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
             row.baselineDisplayValue = baseDisplay;
             row.operation = baseOp;
             row.traces = currentEval.traces.getOrDefault(attrId, List.of());
+            row.governingBatchId = findGoverningBatchRuleId(selectedStack, attrId);
 
             AttributeRuleEntry saved = savedByAttr.get(attrId);
             if (saved != null) {
@@ -510,7 +647,6 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
             }
         }
 
-        // Load Iron's Spells bound-spell state if mod is installed
         savedRawIronsRules = List.of();
         if (IronsSpellbooksBridge.isLoaded()) {
             ItemStack baseProbe = instanceMode ? selectedStack.copy() : new ItemStack(selectedStack.getItem());
@@ -543,6 +679,24 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         loadedSpellSig = spellDraft != null ? spellDraft.signature() : "";
         baselineDraftSnapshot = captureDraftSnapshot();
         updateDraft();
+    }
+
+    @Nullable
+    private String findGoverningBatchRuleId(ItemStack stack, String attrId) {
+        RuleEngine engine = RuleEngine.getInstance();
+        VaeRuleSet rs = engine.getRuleSet();
+        if (rs.batchRules == null) return null;
+        for (BatchRule br : rs.batchRules) {
+            if (br == null || !br.enabled || br.actions == null) continue;
+            if (!engine.matchesSelector(stack, br.selector)) continue;
+            for (BatchAction a : br.actions) {
+                if (a == null || a.isNbtAction()) continue;
+                if ("*".equals(a.attributeId) || (a.attributeId != null && a.attributeId.equalsIgnoreCase(attrId))) {
+                    return br.id;
+                }
+            }
+        }
+        return null;
     }
 
     private DraftSnapshot captureDraftSnapshot() {
@@ -590,7 +744,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         if (draftChanges == 0) return;
         pushDraftUndo();
         restoreDraftSnapshot(baselineDraftSnapshot);
-        ClientRuleState.showToast("已放弃未保存的改动");
+        ClientRuleState.showToast("已撤销本次未保存改动");
     }
 
     private Map<String, RowState> snapshotRows() {
@@ -614,20 +768,36 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         rebuildEditorLines();
     }
 
+    /**
+     * Smart flat-vs-grouped layout: avoids wasting vertical space wrapping 1–4 attributes in
+     * multiple single-item category accordions; automatically groups once >= 5 rows span >= 2 categories.
+     */
     private void rebuildEditorLines() {
         editorLines.clear();
-        for (AttributeCategory group : AttributeCategory.values()) {
-            int start = editorLines.size();
-            for (int i = 0; i < attrRows.size(); i++) {
-                if (attrRows.get(i).semantic.category() == group) {
-                    editorLines.add(new EditorLine(LineType.ATTR_ROW, null, i, 0));
-                }
-            }
-            int count = editorLines.size() - start;
-            if (count == 0) continue;
-            if (collapsedGroups.contains(group)) editorLines.subList(start, editorLines.size()).clear();
-            editorLines.add(start, new EditorLine(LineType.ATTR_GROUP, group, -1, count));
+        Set<AttributeCategory> usedCategories = EnumSet.noneOf(AttributeCategory.class);
+        for (EditableAttrRow row : attrRows) {
+            usedCategories.add(row.semantic.category());
         }
+        boolean useGroupHeaders = attrRows.size() >= 5 && usedCategories.size() >= 2;
+        if (!useGroupHeaders) {
+            for (int i = 0; i < attrRows.size(); i++) {
+                editorLines.add(new EditorLine(LineType.ATTR_ROW, null, i, 0));
+            }
+        } else {
+            for (AttributeCategory group : AttributeCategory.values()) {
+                int start = editorLines.size();
+                for (int i = 0; i < attrRows.size(); i++) {
+                    if (attrRows.get(i).semantic.category() == group) {
+                        editorLines.add(new EditorLine(LineType.ATTR_ROW, null, i, 0));
+                    }
+                }
+                int count = editorLines.size() - start;
+                if (count == 0) continue;
+                if (collapsedGroups.contains(group)) editorLines.subList(start, editorLines.size()).clear();
+                editorLines.add(start, new EditorLine(LineType.ATTR_GROUP, group, -1, count));
+            }
+        }
+
         if (spellDraft != null) {
             editorLines.add(new EditorLine(LineType.SPELL_HEADER, null, -1, spellDraft.spells.size()));
             if (!spellsCollapsed) {
@@ -653,8 +823,13 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
 
     @Override
     public void tick() {
+        if (itemSearchBox != null && itemSearchBox.isFocused()) itemSearchBox.tick();
+        if (inlineNumberBox != null && inlineNumberBox.isFocused()) inlineNumberBox.tick();
+        if (workspace == Workspace.BATCH) batchStudio.tick();
+        else if (workspace == Workspace.LEDGER) ruleLedger.tick();
         if (awaitingSave != null && System.currentTimeMillis() - saveStarted >= SYNC_TIMEOUT_MS) {
             awaitingSave = null;
+            pendingAfterSave = null;
             ClientRuleState.showToast("未收到保存确认，草稿仍保留");
         }
     }
@@ -872,7 +1047,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         List<AttributeRuleEntry> entries = collectCandidateAttrEntries();
         List<NbtPropertyRule> nbtEntries = collectCandidateNbtRules();
         if (entries.isEmpty() && nbtEntries.isEmpty()) {
-            ClientRuleState.showToast("请先修改或添加至少一项属性再保存模板");
+            ClientRuleState.showToast("请先修改或添加至少一项属性再存为模板");
             return;
         }
         RulePreset preset = new RulePreset(
@@ -892,26 +1067,44 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         invalidateHitRegions();
         itemTooltip = false;
         List<String> tip = new ArrayList<>();
-        boolean popup = moreOpen || presetDropdownOpen || confirmation != null || dropdown.isOpen();
+
+        boolean popup = settingsOpen || presetDropdownOpen || scaleMenuOpen
+                || confirmation != null || dropdown.isOpen()
+                || batchStudio.isDropdownOpen() || ruleLedger.isDropdownOpen();
         int bodyMx = popup ? -1 : mx;
         int bodyMy = popup ? -1 : my;
-        renderTopBar(gg, bodyMx, bodyMy, tip);
-        if (showLibrary && showEditor) {
-            VaeDrawHelper.drawGrooveV(gg, leftX + leftW + GAP / 2 - 1, bodyY + 2, bodyH - 4);
-        }
-        if (showRightPanel && showEditor) {
-            VaeDrawHelper.drawGrooveV(gg, rightX - GAP / 2 - 1, bodyY + 2, bodyH - 4);
-        }
-        if (showLibrary) renderLibrary(gg, bodyMx, bodyMy, partialTick, tip);
-        if (showEditor) renderEditor(gg, bodyMx, bodyMy, partialTick, tip);
-        if (showRightPanel) renderAnalysis(gg, bodyMx, bodyMy, tip);
-        renderBottomBar(gg, bodyMx, bodyMy, tip);
 
-        if (moreOpen) renderMoreMenu(gg, mx, my, tip);
-        if (presetDropdownOpen) renderPresets(gg, mx, my, tip);
+        renderTopShellBar(gg, bodyMx, bodyMy, tip);
+
+        if (workspace == Workspace.EDITOR) {
+            if (showLibrary && showEditor) {
+                VaeDrawHelper.drawGrooveV(gg, leftX + leftW + GAP / 2 - 1, bodyY + 2, bodyH - 4);
+            }
+            if (showRightPanel && showEditor) {
+                VaeDrawHelper.drawGrooveV(gg, rightX - GAP / 2 - 1, bodyY + 2, bodyH - 4);
+            }
+            if (showLibrary) renderLibrary(gg, bodyMx, bodyMy, partialTick, tip);
+            if (showEditor) renderEditor(gg, bodyMx, bodyMy, partialTick, tip);
+            if (showRightPanel) renderInspector(gg, bodyMx, bodyMy, tip);
+            renderBottomBar(gg, bodyMx, bodyMy, tip);
+        } else if (workspace == Workspace.BATCH) {
+            batchStudio.render(this, gg, winX, winY + TOP_BAR_H, winW, winH - TOP_BAR_H, mx, my, partialTick, tip);
+        } else {
+            ruleLedger.render(this, gg, winX, winY + TOP_BAR_H, winW, winH - TOP_BAR_H, mx, my, partialTick, tip);
+        }
+
+        if (settingsOpen) renderSettingsMenu(gg, mx, my, tip);
+        if (presetDropdownOpen) renderPresetsPopover(gg, mx, my, tip);
+        if (scaleMenuOpen) renderScalePopover(gg, mx, my, tip);
         if (dropdown.isOpen()) dropdown.render(this, gg, mx, my, partialTick);
-        if (confirmation != null) renderConfirmation(gg, mx, my, tip);
-        else VaeDrawHelper.drawToast(gg, vWidth, winY + winH - 34, ClientRuleState.getActiveToast());
+
+        if (confirmation != null) {
+            renderConfirmation(gg, mx, my, tip);
+        } else {
+            int toastY = workspace == Workspace.EDITOR || workspace == Workspace.BATCH
+                    ? winY + winH - 36 : winY + winH - 12;
+            VaeDrawHelper.drawToast(gg, vWidth, toastY, ClientRuleState.getActiveToast());
+        }
 
         long now = System.currentTimeMillis();
         if (!lastTooltip.equals(tip)) {
@@ -921,119 +1114,164 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         if (itemTooltip) {
             VaeDrawHelper.drawSmoothTooltip(gg, getTooltipFromItem(minecraft, selectedStack).stream()
                     .map(Component::getString).toList(), mx, my, vWidth, vHeight);
-        } else if (!tip.isEmpty() && !dropdown.isOpen() && now - tooltipSince >= 180) {
+        } else if (!tip.isEmpty() && !dropdown.isOpen() && !batchStudio.isDropdownOpen() && !ruleLedger.isDropdownOpen()
+                && now - tooltipSince >= 160) {
             VaeDrawHelper.drawSmoothTooltip(gg, tip, mx, my, vWidth, vHeight);
         }
     }
 
-    private void renderTopBar(GuiGraphics gg, int mx, int my, List<String> tip) {
-        gg.fill(winX + 2, winY + 2, winX + winW - 2, winY + 37, VaeTheme.BG_HEADER);
-        VaeDrawHelper.drawGrooveH(gg, winX + 2, winY + 37, winW - 4);
-        VaeIcon.EDIT.drawCentered(gg, winX + 16f, winY + 19.5f, 13f, VaeTheme.BRASS_TEXT);
-        VaeDrawHelper.drawHeading(gg, "属性工作台", winX + 29, winY + 13, 118, VaeTheme.TEXT_PRIMARY);
-        if (compactMode) {
-            int cx = winX + 29 + (int) Math.ceil(VaeDrawHelper.textWidth("属性工作台") * 1.2f) + 6;
-            VaeDrawHelper.drawIconChip(gg, cx, winY + 14, VaeIcon.BOLT, VaeTheme.BRASS_TEXT);
-            if (VaeDrawHelper.hit(mx, my, cx, winY + 14, 13, 11)) tip.add("精简窗口模式");
-        }
+    private void renderTopShellBar(GuiGraphics gg, int mx, int my, List<String> tip) {
+        gg.fill(winX + 2, winY + 2, winX + winW - 2, winY + TOP_BAR_H, VaeTheme.BG_HEADER);
+        VaeDrawHelper.drawGrooveH(gg, winX + 2, winY + TOP_BAR_H, winW - 4);
 
+        // Left: Clean, unmistakable 3-workspace switcher
+        VaeRuleSet rs = RuleEngine.getInstance().getRuleSet();
+        int totalRules = rs.batchRules.size() + rs.itemRules.size();
+        String ledgerBadge = totalRules > 0 ? String.valueOf(totalRules) : null;
+        String batchBadge = batchStudio.isEditingExisting() ? "改" : null;
+        String editorBadge = draftChanges > 0 ? String.valueOf(draftChanges) : null;
+
+        int tabX = winX + 6;
+        int tabY = winY + 3;
+        int tabH = TOP_BAR_H - 1; // Overlaps bottom groove cleanly when active
+        boolean tightTabs = winW < 470;
+        int wEditor = tightTabs ? 68 : 88;
+        int wBatch = tightTabs ? 68 : 88;
+        int wLedger = tightTabs ? 76 : (ledgerBadge != null ? 102 : 88);
+
+        renderWorkspaceTabBtn(gg, "ws:EDITOR", tabX, tabY, wEditor, tabH, VaeIcon.EDIT,
+                tightTabs ? "编辑" : "装备编辑", editorBadge, workspace == Workspace.EDITOR, mx, my, tip,
+                "单件/同类装备属性校调与实时检视");
+        tabX += wEditor + 2;
+        renderWorkspaceTabBtn(gg, "ws:BATCH", tabX, tabY, wBatch, tabH, VaeIcon.LAYERS,
+                tightTabs ? "批量" : "批量调校", batchBadge, workspace == Workspace.BATCH, mx, my, tip,
+                "实时双栏批量缩放与修改一整类装备");
+        tabX += wBatch + 2;
+        renderWorkspaceTabBtn(gg, "ws:LEDGER", tabX, tabY, wLedger, tabH, VaeIcon.DATA,
+                tightTabs ? "规则" : "规则账本", ledgerBadge, workspace == Workspace.LEDGER, mx, my, tip,
+                "管理已生效批量规则、单品修改、模板与备份");
+
+        // Right: Pure global controls (Undo/Redo, View Preferences, Close)
         int x = winX + winW - GAP;
-        x = toolbar(gg, x, "close", "", VaeIcon.CLOSE, false, mx, my, tip, "关闭（Esc）");
-        x = toolbar(gg, x, "more", "", VaeIcon.MORE, false, mx, my, tip, "更多设置（界面大小、精简窗口、专业视图）");
-        x = toolbar(gg, x, "preview", "预览", VaeIcon.CHART, showRightPanel, mx, my, tip, "显示或隐藏右侧效果预览");
-        x = toolbar(gg, x, "library", "物品库", VaeIcon.LIBRARY, showLibrary, mx, my, tip, "显示或隐藏左侧物品列表");
-        if (winW >= 460) {
-            x = toolbar(gg, x, "manager", "规则", VaeIcon.DATA, false, mx, my, tip, "查看所有已改物品、批量规则与备份");
-            x = toolbar(gg, x, "batch", "批量", VaeIcon.LAYERS, false, mx, my, tip, "一次修改一整类武器、护甲或饰品");
-        }
-        if (winW >= 560) {
-            String redoHelp = !draftRedo.isEmpty() ? "重做上一步改动（Ctrl+Y）" : "重做已保存操作（Ctrl+Y）";
-            String undoHelp = !draftUndo.isEmpty() ? "撤销上一步改动（Ctrl+Z）" : "撤销上次保存操作（Ctrl+Z）";
-            x = toolbar(gg, x, "redo", "", VaeIcon.REDO, false, mx, my, tip, redoHelp);
-            toolbar(gg, x, "undo", "", VaeIcon.UNDO, false, mx, my, tip, undoHelp);
+        x = topIconAction(gg, x, "close", VaeIcon.CLOSE, mx, my, tip, "关闭（Esc）", true);
+        x = topIconAction(gg, x, "settings", VaeIcon.SLIDERS, mx, my, tip, "显示偏好（专业视图 / 界面缩放 / 窗口模式）", true);
+        if (winW >= 390) {
+            boolean canRedo = awaitingSave == null && (!draftRedo.isEmpty() || (ClientRuleState.canRedo() && draftChanges == 0));
+            boolean canUndo = awaitingSave == null && (!draftUndo.isEmpty() || (ClientRuleState.canUndo() && draftChanges == 0));
+            String redoHelp = !draftRedo.isEmpty() ? "重做草稿改动（Ctrl+Y）" : "重做已保存操作（Ctrl+Y）";
+            String undoHelp = !draftUndo.isEmpty() ? "撤销草稿改动（Ctrl+Z）" : "撤销已保存操作（Ctrl+Z）";
+            x = topIconAction(gg, x, "redo", VaeIcon.REDO, mx, my, tip, redoHelp, canRedo);
+            topIconAction(gg, x, "undo", VaeIcon.UNDO, mx, my, tip, undoHelp, canUndo);
         }
     }
 
-    private int toolbar(GuiGraphics gg, int right, String id, String label, VaeIcon icon,
-                        boolean selected, int mx, int my, List<String> tip, String help) {
-        int w = label.isEmpty() ? 20 : VaeDrawHelper.textWidth(label) + 28;
+    private void renderWorkspaceTabBtn(GuiGraphics gg, String id, int x, int y, int w, int h,
+                                       VaeIcon icon, String label, @Nullable String badge, boolean active,
+                                       int mx, int my, List<String> tip, String help) {
+        ButtonRect rect = new ButtonRect(id, x, y, w, h);
+        boolean hov = rect.hit(mx, my);
+        topButtons.add(rect);
+        VaeDrawHelper.drawWorkspaceTab(gg, x, y, w, h, icon, label, badge, active, hov);
+        if (hov && !active) tip.add(help);
+    }
+
+    private int topIconAction(GuiGraphics gg, int right, String id, VaeIcon icon,
+                              int mx, int my, List<String> tip, String help, boolean enabled) {
+        int w = 20;
         int x = right - w;
-        boolean enabled = switch (id) {
-            case "undo" -> awaitingSave == null && (!draftUndo.isEmpty() || (ClientRuleState.canUndo() && draftChanges == 0));
-            case "redo" -> awaitingSave == null && (!draftRedo.isEmpty() || (ClientRuleState.canRedo() && draftChanges == 0));
-            default -> true;
-        };
-        action(gg, topButtons, id, x, winY + 9, w, 20, label, icon,
+        boolean selected = "settings".equals(id) && settingsOpen;
+        action(gg, topButtons, id, x, winY + 5, w, 19, "", icon,
                 selected ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
-                selected ? VaeTheme.BRASS_TEXT : VaeTheme.TEXT_SECONDARY, enabled,
-                mx, my, tip, help);
+                selected ? VaeTheme.BRASS_TEXT : VaeTheme.TEXT_SECONDARY, enabled, mx, my, tip, help);
         return x - 4;
     }
+
+    // ==================== Workspace 1: Left Item Source Browser ====================
 
     private void renderLibrary(GuiGraphics gg, int mx, int my, float partialTick, List<String> tip) {
         int x = leftX;
         int w = leftW;
-        String countStr = String.valueOf(filteredItems.size());
-        int countW = VaeDrawHelper.textWidth(countStr);
-        panelTitle(gg, VaeIcon.LIBRARY, "物品库", x, bodyY + 4, Math.max(40, w - countW - 6));
-        VaeDrawHelper.drawText(gg, countStr, x + w - countW, bodyY + 6, VaeTheme.TEXT_MUTED);
 
+        // First-class segmented Source Switch: [我的装备 | 全部 | 已改] + collapse chevron
+        int collapseW = 16;
+        int segW = w - collapseW - 3;
+        VaeDrawHelper.drawSegmentedWell(gg, x, bodyY + 1, segW, 18);
+        String[] tabLabels = {"我的装备", "全部", "已改"};
+        SourceTab[] tabs = {SourceTab.MY_GEAR, SourceTab.ALL_ITEMS, SourceTab.MODIFIED};
+        int segInnerW = segW - 4;
+        int w0 = segInnerW * 44 / 100;
+        int w1 = segInnerW * 28 / 100;
+        int w2 = segInnerW - w0 - w1;
+        int[] widths = {w0, w1, w2};
+        int sx = x + 2;
+        for (int i = 0; i < 3; i++) {
+            boolean sel = sourceTab == tabs[i];
+            ButtonRect btn = new ButtonRect("source:" + tabs[i].name(), sx, bodyY + 3, widths[i], 14);
+            libraryButtons.add(btn);
+            boolean hov = btn.hit(mx, my);
+            VaeDrawHelper.drawSegmentItem(gg, btn.x(), btn.y(), btn.w(), btn.h(), null, tabLabels[i],
+                    sel, VaeDrawHelper.ButtonTone.SELECTED, hov, true);
+            if (hov) {
+                tip.add(switch (tabs[i]) {
+                    case MY_GEAR -> "查看手持、穿戴护甲、饰品栏与背包（支持「仅此一件」单件修改）";
+                    case ALL_ITEMS -> "浏览全游戏与已安装模组的所有物品";
+                    case MODIFIED -> "仅显示已修改或含单件铭刻的物品";
+                });
+            }
+            sx += widths[i];
+        }
+        action(gg, libraryButtons, "toggle_library", x + w - collapseW, bodyY + 1, collapseW, 18, "", VaeIcon.CHEVRON_LEFT,
+                VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_MUTED, true, mx, my, tip, "收起物品栏，扩大校调区");
+
+        // Recessed search input
         VaeDrawHelper.drawRecessedWell(gg, x, bodyY + 22, w, 18, VaeTheme.BG_INPUT, itemSearchBox.isFocused());
         VaeIcon.SEARCH.drawCentered(gg, x + 9.5f, bodyY + 31f, 10f, VaeTheme.TEXT_MUTED);
+        itemSearchBox.setX(x + 18);
+        itemSearchBox.setY(bodyY + 26);
+        itemSearchBox.setWidth(Math.max(10, w - (itemSearchBox.getValue().isEmpty() ? 22 : 36)));
         itemSearchBox.render(gg, mx, my, partialTick);
         if (!itemSearchBox.getValue().isEmpty()) {
             action(gg, libraryButtons, "clear", x + w - 18, bodyY + 23, 16, 16, "", VaeIcon.CLOSE,
                     VaeDrawHelper.ButtonTone.SUBTLE, VaeTheme.TEXT_SECONDARY, true, mx, my, tip, "清空搜索");
         }
-        int fy = bodyY + 44;
-        int inventoryW = 22;
-        boolean hasModFilter = !activeModFilter.isEmpty();
-        int clearModW = hasModFilter ? 18 : 0;
-        int modW = w - inventoryW - 4 - (hasModFilter ? clearModW + 2 : 0);
-        String modLabel = hasModFilter ? VaeModMeta.getModDisplayName(activeModFilter) : "全部模组";
-        modBtnRect = new ButtonRect("mod", x, fy, modW, 18);
-        libraryButtons.add(modBtnRect);
-        boolean modHov = modBtnRect.hit(mx, my);
-        VaeDrawHelper.drawDropdownButton(gg, x, fy, modW, 18, null, modLabel,
-                hasModFilter ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
-                hasModFilter ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY, modHov, true);
-        if (modHov) tip.add("按模组筛选" + (hasModFilter ? "（右键清空）" : ""));
-        if (hasModFilter) {
-            action(gg, libraryButtons, "mod_clear", x + modW + 2, fy, clearModW, 18, "", VaeIcon.CLOSE,
-                    VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_SECONDARY, true, mx, my, tip, "清空模组筛选");
-        }
-        int invX = x + w - inventoryW;
-        ButtonRect invBtn = new ButtonRect("inventory", invX, fy, inventoryW, 18);
-        libraryButtons.add(invBtn);
-        boolean invHov = invBtn.hit(mx, my);
-        VaeDrawHelper.drawButtonSurface(gg, invX, fy, inventoryW, 18,
-                onlyInventoryFilter ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
-                invHov, true);
-        VaeAttributeIcons.drawBackpackIcon(gg, invX + (inventoryW - 14) / 2, fy + 2, 14);
-        if (invHov) tip.add("只看背包、身上装备与饰品栏");
 
-        int chipW = (w - 9) / 4;
-        boolean hasAnyModified = !RuleEngine.getInstance().getRuleSet().itemRules.isEmpty();
-        for (int i = 0; i < ITEM_CATEGORIES.length; i++) {
-            String[] category = ITEM_CATEGORIES[i];
-            String catTip = switch (category[0]) {
-                case ItemClassifier.CAT_COMPAT_SPECIAL -> "铁魔法法术书、拔刀剑等特殊模组装备";
-                case ItemClassifier.CAT_MODIFIED -> "查看你修改过的物品（共 " + RuleEngine.getInstance().getRuleSet().itemRules.size() + " 件）";
-                default -> null;
-            };
-            boolean sel = activeCategory.equals(category[0]);
-            boolean isModCat = ItemClassifier.CAT_MODIFIED.equals(category[0]);
-            int cx = x + i % 4 * (chipW + 3);
-            int cy = bodyY + 66 + i / 4 * 18;
-            action(gg, libraryButtons, "category:" + category[0],
-                    cx, cy, chipW, 16, category[1], null,
-                    sel ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
-                    sel ? VaeTheme.TEXT_PRIMARY : (isModCat && hasAnyModified ? VaeTheme.BRASS_TEXT : VaeTheme.TEXT_SECONDARY),
-                    true, mx, my, tip, catTip);
+        int listTop = bodyY + 44;
+        if (sourceTab == SourceTab.ALL_ITEMS) {
+            boolean hasModFilter = !activeModFilter.isEmpty();
+            int clearModW = hasModFilter ? 18 : 0;
+            int modW = w - (hasModFilter ? clearModW + 2 : 0);
+            String modLabel = hasModFilter ? VaeModMeta.getModDisplayName(activeModFilter) : "全部模组";
+            modBtnRect = new ButtonRect("mod", x, listTop, modW, 18);
+            libraryButtons.add(modBtnRect);
+            boolean modHov = modBtnRect.hit(mx, my);
+            VaeDrawHelper.drawDropdownButton(gg, x, listTop, modW, 18, null, modLabel,
+                    hasModFilter ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
+                    hasModFilter ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY, modHov, true);
+            if (modHov) tip.add("按来源模组筛选" + (hasModFilter ? "（右键清空）" : ""));
+            if (hasModFilter) {
+                action(gg, libraryButtons, "mod_clear", x + modW + 2, listTop, clearModW, 18, "", VaeIcon.CLOSE,
+                        VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_SECONDARY, true, mx, my, tip, "清空模组筛选");
+            }
+            listTop += 22;
+
+            int chipW = (w - 9) / 4;
+            for (int i = 0; i < CATALOG_CATEGORIES.length; i++) {
+                String[] category = CATALOG_CATEGORIES[i];
+                boolean sel = activeCategory.equals(category[0]);
+                int cx = x + (i % 4) * (chipW + 3);
+                int cy = listTop + (i / 4) * 18;
+                int actualW = (i == CATALOG_CATEGORIES.length - 1 && i % 4 == 2) ? (x + w - cx) : chipW;
+                action(gg, libraryButtons, "category:" + category[0],
+                        cx, cy, actualW, 16, category[1], null,
+                        sel ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
+                        sel ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY, true, mx, my, tip,
+                        ItemClassifier.CAT_COMPAT_SPECIAL.equals(category[0]) ? "铁魔法法术书、拔刀剑等模组特色装备" : null);
+            }
+            listTop += 38;
         }
 
-        libraryListY = bodyY + 106;
-        libraryListH = Math.max(0, bodyY + bodyH - libraryListY - 4);
+        libraryListY = listTop;
+        libraryListH = Math.max(0, bodyY + bodyH - libraryListY - 2);
         if (libraryListH <= 8) return;
         VaeDrawHelper.drawRecessedWell(gg, x, libraryListY, w, libraryListH);
 
@@ -1041,171 +1279,240 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         int innerY = libraryListY + 2;
         int innerW = w - 4;
         int innerH = libraryListH - 4;
-        int visible = Math.max(1, innerH / ITEM_ROW);
-        itemScroll = Mth.clamp(itemScroll, 0, Math.max(0, filteredItems.size() - visible));
-        if (filteredItems.isEmpty()) {
+
+        if (browserEntries.isEmpty()) {
             libraryScrollbar.reset();
-            VaeDrawHelper.drawText(gg, "无匹配", innerX + 6, innerY + 8, VaeTheme.TEXT_MUTED);
+            String emptyMsg = switch (sourceTab) {
+                case MY_GEAR -> "身上和背包中暂无装备";
+                case MODIFIED -> "暂未修改过任何物品";
+                case ALL_ITEMS -> "无匹配物品";
+            };
+            VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(emptyMsg, innerW - 10), innerX + 6, innerY + 10, VaeTheme.TEXT_MUTED);
             return;
         }
 
-        boolean hasBar = filteredItems.size() > visible;
+        int visibleCount = computeVisibleBrowserCount(innerH);
+        itemScroll = Mth.clamp(itemScroll, 0, Math.max(0, browserEntries.size() - visibleCount));
+        boolean hasBar = browserEntries.size() > visibleCount;
         int itemW = innerW - (hasBar ? VaeScrollbar.BAR_WIDTH + 2 : 0);
+
         enableScaledScissor(gg, innerX, innerY, innerX + innerW, innerY + innerH);
         RuleEngine engine = RuleEngine.getInstance();
-        for (int i = itemScroll; i < filteredItems.size(); i++) {
-            int y = innerY + (i - itemScroll) * ITEM_ROW;
-            if (y >= innerY + innerH) break;
-            BrowserItem item = filteredItems.get(i);
+        int rowY = innerY;
+        for (int i = itemScroll; i < browserEntries.size() && rowY < innerY + innerH; i++) {
+            BrowserEntry entry = browserEntries.get(i);
+            if (entry.headerLabel() != null) {
+                gg.fill(innerX, rowY, innerX + itemW, rowY + SECTION_ROW - 1, VaeTheme.BG_HEADER);
+                VaeDrawHelper.drawRowSeparator(gg, innerX, rowY + SECTION_ROW - 1, itemW);
+                VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(entry.headerLabel(), itemW - 10),
+                        innerX + 6, VaeDrawHelper.centeredTextY(rowY, SECTION_ROW), VaeTheme.BRASS_TEXT);
+                rowY += SECTION_ROW;
+                continue;
+            }
+            BrowserItem item = entry.item();
             ItemStack stack = item.stack();
             ResourceLocation key = ForgeRegistries.ITEMS.getKey(stack.getItem());
-            if (key == null) continue;
-            boolean sameInventoryBinding = !onlyInventoryFilter
+            if (key == null) {
+                rowY += ITEM_ROW;
+                continue;
+            }
+            boolean isBoundSource = item.slot() != -999 || !item.curioSlotId().isEmpty();
+            boolean sameBinding = !isBoundSource
                     || (!item.curioSlotId().isEmpty()
                     ? item.curioSlotId().equals(boundCurioSlotId) && item.curioSlotIndex() == boundCurioSlotIndex
                     : (boundCurioSlotId.isEmpty() && (item.slot() == boundInventorySlot
                     || (minecraft.player != null && boundInventorySlot == EditInstanceStackC2SPacket.SLOT_MAINHAND
                     && item.slot() == minecraft.player.getInventory().selected))));
-            boolean selected = selectedItemId.equals(key.toString()) && sameInventoryBinding;
-            int hitH = Math.min(ITEM_ROW - 1, innerY + innerH - y);
-            ButtonRect hit = new ButtonRect("item:" + i, innerX, y, itemW, hitH);
-            boolean hovered = hit.hit(mx, my);
+            boolean selected = selectedItemId.equals(key.toString()) && sameBinding;
+            int hitH = Math.min(ITEM_ROW - 1, innerY + innerH - rowY);
+            ButtonRect hit = new ButtonRect("item:" + i, innerX, rowY, itemW, hitH);
+            boolean inClip = my >= innerY && my < innerY + innerH;
+            boolean hovered = inClip && hit.hit(mx, my);
             libraryButtons.add(hit);
 
             int rowBg = selected ? (hovered ? VaeTheme.BRASS_SEL_HOVER : VaeTheme.BRASS_SELECTED)
                     : (hovered ? VaeTheme.BG_ROW_HOVER : (i % 2 == 0 ? VaeTheme.BG_ROW : VaeTheme.BG_ROW_ALT));
-            gg.fill(innerX, y, innerX + itemW, y + ITEM_ROW - 1, rowBg);
+            gg.fill(innerX, rowY, innerX + itemW, rowY + ITEM_ROW - 1, rowBg);
             if (selected) {
-                gg.fill(innerX, y, innerX + itemW, y + 1, VaeTheme.BRASS_BORDER);
-                gg.fill(innerX, y + ITEM_ROW - 2, innerX + itemW, y + ITEM_ROW - 1, VaeTheme.BRASS_BORDER);
-            } else {
-                VaeDrawHelper.drawRowSeparator(gg, innerX, y + ITEM_ROW - 1, itemW);
+                gg.fill(innerX, rowY, innerX + 2, rowY + ITEM_ROW - 1, VaeTheme.BRASS_FILL);
             }
+            VaeDrawHelper.drawRowSeparator(gg, innerX, rowY + ITEM_ROW - 1, itemW);
 
-            gg.renderItem(stack, innerX + 4, y + 5);
-            boolean changed = engine.isItemModified(stack.getItem()) || InstanceNbtEditor.hasInstanceSnapshot(stack);
+            gg.renderItem(stack, innerX + 4, rowY + 5);
+            boolean hasInstSnap = InstanceNbtEditor.hasInstanceSnapshot(stack);
+            boolean changed = engine.isItemModified(stack.getItem()) || hasInstSnap;
             String name = stack.getHoverName().getString();
             String modDisplay = VaeModMeta.getModDisplayName(key.getNamespace());
-            String source = !item.badge().isEmpty() ? item.badge() : modDisplay;
-            int rightReserve = changed ? 12 : 4;
+            String sub = !item.badge().isEmpty() ? item.badge() : modDisplay;
+            int rightReserve = changed ? 11 : 4;
             VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(name, Math.max(20, itemW - 24 - rightReserve)),
-                    innerX + 24, y + 3, selected ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_PRIMARY);
-            VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(source, Math.max(20, itemW - 26)),
-                    innerX + 24, y + 15, !item.badge().isEmpty() ? VaeTheme.BRASS_TEXT : VaeTheme.TEXT_MUTED);
+                    innerX + 24, rowY + 3, VaeTheme.TEXT_PRIMARY);
+            VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(sub, Math.max(20, itemW - 26)),
+                    innerX + 24, rowY + 15, !item.badge().isEmpty() ? VaeTheme.BRASS_TEXT : VaeTheme.TEXT_MUTED);
             if (changed) {
-                VaeDrawHelper.drawStatusDot(gg, innerX + itemW - 8, y + 6, 4, VaeTheme.ACCENT_GOLD, true);
+                VaeDrawHelper.drawStatusDot(gg, innerX + itemW - 8, rowY + 6, 4,
+                        hasInstSnap ? VaeTheme.ACCENT_PURPLE : VaeTheme.ACCENT_GOLD, true);
             }
             if (hovered) {
                 tip.add(name);
                 tip.add(modDisplay + (advancedMode ? " (" + key + ")" : ""));
-                if (changed) tip.add("§e已修改");
+                if (hasInstSnap) tip.add("§d含单件铭刻修改");
+                else if (changed) tip.add("§e已应用同类规则");
             }
+            rowY += ITEM_ROW;
         }
         disableScaledScissor(gg);
         libraryScrollbar.draw(gg, innerX + innerW - VaeScrollbar.BAR_WIDTH, innerY, innerH,
-                itemScroll, visible, filteredItems.size(), mx, my);
+                itemScroll, visibleCount, browserEntries.size(), mx, my);
     }
+
+    private int computeVisibleBrowserCount(int innerH) {
+        int remaining = innerH;
+        int count = 0;
+        for (int i = browserEntries.size() - 1; i >= 0 && remaining > 0; i--) {
+            int h = browserEntries.get(i).height();
+            if (remaining < h) break;
+            remaining -= h;
+            count++;
+        }
+        return Math.max(1, count);
+    }
+
+    // ==================== Workspace 1: Center Calibration Stage ====================
 
     private void renderEditor(GuiGraphics gg, int mx, int my, float partialTick, List<String> tip) {
         int x = centerX;
         int w = centerW;
-        int heroY = bodyY + 2;
+        int heroY = bodyY + 1;
 
-        // Clean item header directly on the deepslate slab (recessed MC item slot + title)
-        VaeDrawHelper.drawItemSlot(gg, x, heroY + 2, 32);
+        // Band 1: Target Identity + Slot + Segmented Scope Switch (all in one crisp 36px band!)
+        int curX = x;
+        if (!showLibrary) {
+            action(gg, headerButtons, "toggle_library", curX, heroY + 2, 20, 32, "", VaeIcon.LIBRARY,
+                    VaeDrawHelper.ButtonTone.STONE, VaeTheme.BRASS_TEXT, true, mx, my, tip, "展开物品来源栏（切换装备）");
+            curX += 24;
+        }
+
+        VaeDrawHelper.drawItemSlot(gg, curX, heroY + 2, 32);
         gg.pose().pushPose();
-        gg.pose().translate(x + 4, heroY + 6, 0);
+        gg.pose().translate(curX + 4, heroY + 6, 0);
         gg.pose().scale(1.5f, 1.5f, 1);
         gg.renderItem(selectedStack, 0, 0);
         gg.pose().popPose();
-        if (VaeDrawHelper.hit(mx, my, x, heroY + 2, 32, 32)) itemTooltip = true;
+        if (VaeDrawHelper.hit(mx, my, curX, heroY + 2, 32, 32)) itemTooltip = true;
+        int titleX = curX + 38;
 
-        int copyX = x + w - 20;
+        // Right side of Band 1: Segmented Scope Switch [所有同类 | 仅此一件] + optional Inspector expand button
+        int rightEdge = x + w;
+        if (!showRightPanel) {
+            rightEdge -= 20;
+            action(gg, headerButtons, "toggle_inspector", rightEdge, heroY + 8, 20, 18, "", VaeIcon.EYE,
+                    VaeDrawHelper.ButtonTone.STONE, VaeTheme.BRASS_TEXT, true, mx, my, tip, "展开右侧实感检视");
+            rightEdge -= 4;
+        }
+        boolean canInstance = hasBoundLiveStack();
+        boolean compactScope = w < 310;
+        int scopeW = compactScope ? 90 : 124;
+        int scopeX = rightEdge - scopeW;
+        int scopeY = heroY + 8;
+        VaeDrawHelper.drawSegmentedWell(gg, scopeX, scopeY, scopeW, 18);
+        int gSegW = (scopeW - 4) / 2;
+        int iSegW = scopeW - 4 - gSegW;
+
+        ButtonRect globSeg = new ButtonRect("scope_global", scopeX + 2, scopeY + 2, gSegW, 14);
+        headerButtons.add(globSeg);
+        boolean globHov = globSeg.hit(mx, my);
+        VaeDrawHelper.drawSegmentItem(gg, globSeg.x(), globSeg.y(), globSeg.w(), globSeg.h(),
+                compactScope ? null : VaeIcon.GLOBE, compactScope ? "同类" : "所有同类",
+                !instanceMode, VaeDrawHelper.ButtonTone.SELECTED, globHov, true);
+        if (globHov) tip.add("所有同类：修改世界里全部同类物品，随时可无损还原");
+
+        ButtonRect instSeg = new ButtonRect("scope_inst", scopeX + 2 + gSegW, scopeY + 2, iSegW, 14);
+        if (canInstance) headerButtons.add(instSeg);
+        boolean instHov = instSeg.hit(mx, my);
+        VaeDrawHelper.drawSegmentItem(gg, instSeg.x(), instSeg.y(), instSeg.w(), instSeg.h(),
+                compactScope ? null : VaeIcon.CUBE, compactScope ? "单件" : "仅此一件",
+                instanceMode, VaeDrawHelper.ButtonTone.PURPLE_SELECTED, instHov, canInstance);
+        if (instHov) {
+            tip.add(canInstance
+                    ? "仅此一件：只改背包/手中这一件，不影响其他同类装备"
+                    : "需从左侧「我的装备」选择或悬停背包物品按 Alt+E 才可单件修改");
+        }
+
+        // Copy ID button quietly tucked left of scope switch in advanced mode or roomy layouts
+        int titleRight = scopeX - 6;
+        if (advancedMode || titleRight - titleX > 150) {
+            int copyX = titleRight - 16;
+            action(gg, headerButtons, "copy_id", copyX, heroY + 3, 16, 15, "", VaeIcon.COPY,
+                    VaeDrawHelper.ButtonTone.SUBTLE, VaeTheme.TEXT_MUTED, true, mx, my, tip, "复制物品 ID：" + selectedItemId);
+            titleRight = copyX - 4;
+        }
+
         String name = selectedStack.getHoverName().getString();
         String ns = selectedItemId.contains(":") ? selectedItemId.substring(0, selectedItemId.indexOf(':')) : "";
-        boolean itemHasSavedRule = RuleEngine.getInstance().isItemModified(selectedStack.getItem())
-                || InstanceNbtEditor.hasInstanceSnapshot(selectedStack);
         String sourceText = advancedMode ? selectedItemId : VaeModMeta.getModDisplayName(ns);
-        boolean showDot = draftChanges > 0 || itemHasSavedRule;
-        VaeDrawHelper.drawHeading(gg, name, x + 40, heroY + 4, w - (showDot ? 76 : 64), VaeTheme.TEXT_PRIMARY);
-        VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(sourceText, Math.max(30, w - 66)), x + 40, heroY + 21, VaeTheme.TEXT_MUTED);
-        if (showDot) {
-            int dotX = copyX - 10;
-            int dotY = heroY + 15;
-            int dotCol = draftChanges > 0 ? VaeTheme.ACCENT_GOLD : (instanceMode ? VaeTheme.ACCENT_PURPLE : VaeTheme.BRASS_TEXT);
-            VaeDrawHelper.drawStatusDot(gg, dotX, dotY, 5, dotCol, true);
-            if (VaeDrawHelper.hit(mx, my, dotX - 3, dotY - 3, 11, 11)) {
-                tip.add(draftChanges > 0 ? draftChanges + " 项未保存修改" : "已自定义");
-            }
-        }
-        action(gg, headerButtons, "copy_id", copyX, heroY + 9, 20, 18, "", VaeIcon.COPY,
-                VaeDrawHelper.ButtonTone.SUBTLE, VaeTheme.TEXT_MUTED, true, mx, my, tip, "复制物品 ID：" + selectedItemId);
+        VaeDrawHelper.drawHeading(gg, name, titleX, heroY + 2, Math.max(40, titleRight - titleX), VaeTheme.TEXT_PRIMARY);
 
-        VaeDrawHelper.drawGrooveH(gg, x, heroY + 39, w);
-
-        int scopeY = heroY + 45;
-        int gW = 48;
-        int iW = 48;
-        int iX = x + gW + 3;
-        action(gg, headerButtons, "scope_global", x, scopeY, gW, 18, "同类", VaeIcon.GLOBE,
-                !instanceMode ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
-                !instanceMode ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY,
-                true, mx, my, tip, "全局规则：修改所有同类装备，随时可还原");
-        boolean canInstance = hasBoundLiveStack();
-        action(gg, headerButtons, "scope_inst", iX, scopeY, iW, 18, "单件", VaeIcon.CUBE,
-                instanceMode ? VaeDrawHelper.ButtonTone.PURPLE_SELECTED : VaeDrawHelper.ButtonTone.STONE,
-                instanceMode ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY,
-                canInstance, mx, my, tip,
-                canInstance ? "单件修改：仅改背包/手中这一件"
-                        : "从左侧点「背包」或悬停装备按 Alt+E 可启用单件修改");
-
+        // Second line under title: Mod source · Compact inline Slot dropdown!
+        int metaY = heroY + 20;
         boolean validSlot = ItemClassifier.isSlotNaturallyValid(selectedStack, activeSlot);
-        int slotX = iX + iW + 6;
-        int slotW = Math.max(64, w - (slotX - x));
-        slotBtnRect = new ButtonRect("slot_switch", slotX, scopeY, slotW, 18);
+        String slotDisplay = activeSlot.getDisplayName();
+        int slotW = Math.min(108, Math.max(58, VaeDrawHelper.textWidth(slotDisplay) + 32));
+        int srcMaxW = Math.max(0, titleRight - titleX - slotW - 10);
+        int slotX = titleX;
+        if (srcMaxW >= 34) {
+            String trimmedSrc = VaeDrawHelper.trim(sourceText, srcMaxW);
+            VaeDrawHelper.drawText(gg, trimmedSrc, titleX, metaY + 2, VaeTheme.TEXT_MUTED);
+            slotX = titleX + VaeDrawHelper.textWidth(trimmedSrc) + 6;
+        }
+        slotBtnRect = new ButtonRect("slot_switch", slotX, metaY - 1, Math.min(slotW, titleRight - slotX), 16);
         boolean slotEnabled = availableSlots.size() > 1;
         if (slotEnabled) headerButtons.add(slotBtnRect);
         boolean slotHov = slotBtnRect.hit(mx, my);
-        VaeDrawHelper.drawDropdownButton(gg, slotX, scopeY, slotW, 18,
+        VaeDrawHelper.drawDropdownButton(gg, slotBtnRect.x(), slotBtnRect.y(), slotBtnRect.w(), slotBtnRect.h(),
                 validSlot ? VaeIcon.EQUIP : VaeIcon.WARNING,
-                activeSlot.getDisplayName(),
+                slotDisplay,
                 validSlot ? VaeDrawHelper.ButtonTone.STONE : VaeDrawHelper.ButtonTone.WARNING,
-                validSlot ? VaeTheme.TEXT_PRIMARY : VaeTheme.ACCENT_GOLD,
+                validSlot ? VaeTheme.TEXT_SECONDARY : VaeTheme.ACCENT_GOLD,
                 slotHov && slotEnabled, slotEnabled);
         if (slotHov) {
-            tip.add("生效位置：" + activeSlot.getDisplayName()
-                    + (validSlot ? "" : "（非常规位置）"));
+            tip.add("生效槽位：" + slotDisplay + (validSlot ? "（点击切换）" : "（非常规位置，通常不会生效）"));
         }
 
-        int barY = scopeY + 23;
-        int addW = 58;
-        action(gg, headerButtons, "add_attr", x + w - addW, barY, addW, 19, "属性", VaeIcon.ADD,
+        VaeDrawHelper.drawGrooveH(gg, x, heroY + 38, w);
+
+        // Band 2: Calm 3-control Action Strip — Primary Brass CTA left, Secondary Templates & Scale right
+        int barY = heroY + 43;
+        int addW = 76;
+        action(gg, headerButtons, "add_attr", x, barY, addW, 19, "添加属性", VaeIcon.ADD,
                 awaitingSave == null ? VaeDrawHelper.ButtonTone.BRASS : VaeDrawHelper.ButtonTone.STONE,
                 awaitingSave == null ? VaeTheme.TEXT_DARK : VaeTheme.TEXT_DISABLED, awaitingSave == null,
-                mx, my, tip, "添加新属性（支持连续多选）");
+                mx, my, tip, "添加新属性（支持拼音/黑话搜索与键盘连续添加）");
 
-        int presetW = 58;
-        ButtonRect presetBtn = new ButtonRect("preset_menu", x, barY, presetW, 19);
-        if (awaitingSave == null) headerButtons.add(presetBtn);
-        boolean presetHov = presetBtn.hit(mx, my);
-        VaeDrawHelper.drawDropdownButton(gg, x, barY, presetW, 19, VaeIcon.BOOKMARK, "模板",
-                VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_SECONDARY,
+        int scaleW = 66;
+        int scaleX = x + w - scaleW;
+        scaleBtnRect = new ButtonRect("scale_menu", scaleX, barY, scaleW, 19);
+        if (awaitingSave == null) headerButtons.add(scaleBtnRect);
+        boolean scaleHov = scaleBtnRect.hit(mx, my);
+        VaeDrawHelper.drawDropdownButton(gg, scaleX, barY, scaleW, 19, VaeIcon.BOLT, "缩放",
+                scaleMenuOpen ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
+                scaleMenuOpen ? VaeTheme.BRASS_TEXT : VaeTheme.ACCENT_COPPER,
+                scaleHov && awaitingSave == null, awaitingSave == null);
+        if (scaleHov) tip.add("将当前装备的所有可缩放数值按倍率整体缩放");
+
+        int presetW = 64;
+        int presetX = scaleX - presetW - 4;
+        presetBtnRect = new ButtonRect("preset_menu", presetX, barY, presetW, 19);
+        if (awaitingSave == null) headerButtons.add(presetBtnRect);
+        boolean presetHov = presetBtnRect.hit(mx, my);
+        VaeDrawHelper.drawDropdownButton(gg, presetX, barY, presetW, 19, VaeIcon.BOOKMARK, "模板",
+                presetDropdownOpen ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
+                presetDropdownOpen ? VaeTheme.BRASS_TEXT : VaeTheme.TEXT_SECONDARY,
                 presetHov && awaitingSave == null, awaitingSave == null);
-        if (presetHov) tip.add("直接套用现成的强化模板");
+        if (presetHov) tip.add("套用内置或自建配装模板");
 
-        int multiplierX = x + presetW + 6;
-        int rightLimit = x + w - addW - 6;
-        for (String multiplier : MULTIPLIERS) {
-            int multiplierW = VaeDrawHelper.textWidth("×" + multiplier) + 9;
-            if (multiplierX + multiplierW > rightLimit) break;
-            action(gg, headerButtons, "mult:" + multiplier, multiplierX, barY, multiplierW, 19,
-                    "×" + multiplier, null, VaeDrawHelper.ButtonTone.STONE, VaeTheme.ACCENT_COPPER, awaitingSave == null,
-                    mx, my, tip, "把当前可缩放数值一起 ×" + multiplier);
-            multiplierX += multiplierW + 3;
-        }
-
-        editorListTop = barY + 24;
-        editorListBottom = bodyY + bodyH - 4;
+        editorListTop = barY + 23;
+        editorListBottom = bodyY + bodyH - 2;
         renderEditorRows(gg, x, w, mx, my, partialTick, tip);
     }
 
@@ -1220,11 +1527,14 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         int innerH = listH - 4;
         if (editorLines.isEmpty()) {
             editorScrollbar.reset();
-            int cardW = Math.min(108, innerW - 20);
+            int cardW = Math.min(116, innerW - 20);
             int cardX = innerX + (innerW - cardW) / 2;
-            int cardY = innerY + Math.max(12, (innerH - 22) / 3);
-            action(gg, headerButtons, "add_attr", cardX, cardY, cardW, 22, "添加属性", VaeIcon.ADD,
-                    VaeDrawHelper.ButtonTone.BRASS, VaeTheme.TEXT_DARK, awaitingSave == null, mx, my, tip, "为此位置添加属性");
+            int cardY = innerY + Math.max(16, (innerH - 36) / 3);
+            String emptyHint = "此槽位暂无属性";
+            VaeDrawHelper.drawText(gg, emptyHint, innerX + (innerW - VaeDrawHelper.textWidth(emptyHint)) * 0.5f,
+                    cardY - 14, VaeTheme.TEXT_MUTED);
+            action(gg, headerButtons, "add_attr", cardX, cardY, cardW, 21, "添加第一条属性", VaeIcon.ADD,
+                    VaeDrawHelper.ButtonTone.BRASS, VaeTheme.TEXT_DARK, awaitingSave == null, mx, my, tip, "为此槽位添加属性");
             return;
         }
         int visible = 0;
@@ -1238,6 +1548,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         editorScroll = Mth.clamp(editorScroll, 0, Math.max(0, editorLines.size() - Math.max(1, visible)));
         boolean hasBar = editorLines.size() > visible;
         int rowW = innerW - (hasBar ? VaeScrollbar.BAR_WIDTH + 2 : 0);
+
         enableScaledScissor(gg, innerX, innerY, innerX + innerW, innerY + innerH);
         int rowY = innerY;
         for (int i = editorScroll; i < editorLines.size() && rowY < innerY + innerH; i++) {
@@ -1272,8 +1583,233 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         }
         if (inlineNumberBox != null) inlineNumberBox.render(gg, mx, my, partialTick);
         disableScaledScissor(gg);
+
+        // Process any deferred Tab-jump inline box opening now that row hit zones are freshly laid out
+        if (pendingInlineOpenIdx != -1) {
+            int target = pendingInlineOpenIdx;
+            pendingInlineOpenIdx = -1;
+            openInlineBoxForEncodedIndex(target);
+        }
+
         editorScrollbar.draw(gg, innerX + innerW - VaeScrollbar.BAR_WIDTH, innerY, innerH,
                 editorScroll, visible, editorLines.size(), mx, my);
+    }
+
+    private void renderAttributeRow(GuiGraphics gg, EditableAttrRow row, int index, int x, int y, int w, int visualIdx,
+                                    int mx, int my, List<String> tip) {
+        String name = AttributeSemanticRegistry.getInstance().getLocalizedName(row.attributeId);
+        String diffText = buildAttrDiffText(row);
+        int diffColor = buildAttrDiffColor(row);
+
+        boolean hasBatchProvenance = row.governingBatchId != null && (row.fromBatchOnly || !row.traces.isEmpty());
+        VaeIcon statusIcon = row.removed ? VaeIcon.CLOSE
+                : row.isPureAddition ? VaeIcon.ADD
+                : hasBatchProvenance ? VaeIcon.LAYERS : null;
+        int statusColor = row.removed ? VaeTheme.ACCENT_RED
+                : row.isPureAddition ? VaeTheme.ACCENT_GREEN
+                : VaeTheme.ACCENT_COPPER;
+        String statusTip = row.removed ? "已标记移除"
+                : row.isPureAddition ? "新增属性"
+                : hasBatchProvenance ? "受批量规则影响（点击跳转到对应批量规则）" : null;
+        boolean showModDot = row.modifiedByUser && row.isBaseline && !row.removed;
+        String batchJumpId = (!row.removed && !row.isPureAddition && hasBatchProvenance) ? row.governingBatchId : null;
+
+        drawRowSurfaceHeader(gg, x, y, w, visualIdx, name, statusIcon, statusColor, statusTip, batchJumpId, showModDot,
+                diffText, diffColor, row.removed, row.attributeId, null, null, mx, my, tip);
+
+        int cy = y + ROW_CONTROLS_Y;
+        int delX = x + w - 22;
+        boolean canRevert = row.isBaseline && (row.modifiedByUser || row.removed);
+        int revertW = row.removed ? 24 : 18;
+        int revertX = row.removed ? (x + w - revertW - 4) : (canRevert ? delX - 21 : -1);
+        int rightEdge = canRevert ? revertX - 5 : delX - 5;
+
+        int plusX = rightEdge - STEPPER_W;
+        int valW = 54;
+        int valX = plusX - valW - 3;
+        int minusX = valX - STEPPER_W - 3;
+        boolean showOperation = advancedMode || !row.isBaseline || row.operation != AttributeOperationMode.ADDITION;
+        int opW = 28;
+        int opX = showOperation ? minusX - opW - 5 : -1;
+        int slX = x + 8;
+        int slW = (showOperation ? opX : minusX) - slX - 8;
+
+        if (!row.removed) {
+            if (canRevert) {
+                iconRowButton(gg, revertX, cy, 18, VaeIcon.RESET, VaeDrawHelper.ButtonTone.STONE, VaeTheme.ACCENT_GOLD, mx, my, tip, "恢复原版数值");
+            }
+            // Quiet neutral trash button until hovered -> ember danger red (reduces visual noise)
+            boolean delHov = VaeDrawHelper.hit(mx, my, delX, cy, 18, ROW_CONTROL_H);
+            iconRowButton(gg, delX, cy, 18, VaeIcon.TRASH,
+                    delHov ? VaeDrawHelper.ButtonTone.DANGER : VaeDrawHelper.ButtonTone.STONE,
+                    delHov ? VaeTheme.ACCENT_RED : VaeTheme.TEXT_MUTED, mx, my, tip,
+                    row.isBaseline ? "移除自带属性" : "删除新增属性");
+
+            // Signature: Anvil Calibration Slider with piecewise practical range & vanilla baseline notch
+            double min = row.semantic.softMin();
+            double max = row.semantic.softMax();
+            double step = row.semantic.defaultStep();
+            double ratio = CalibrationSliderMath.valueToRatio(row.currentValue, min, max, step,
+                    row.baselineDisplayValue, row.isBaseline);
+            double anchorRatio = row.isBaseline
+                    ? CalibrationSliderMath.valueToRatio(row.baselineDisplayValue, min, max, step, row.baselineDisplayValue, true)
+                    : -1.0;
+            boolean outOfRange = ratio < 0.0 || ratio > 1.0;
+            int sliderFill = VaeTheme.BRASS_FILL;
+            if (row.isBaseline && Math.abs(row.currentValue - row.baselineDisplayValue) > 0.0001) {
+                boolean good = row.semantic.higherIsBetter()
+                        ? (row.currentValue > row.baselineDisplayValue)
+                        : (row.currentValue < row.baselineDisplayValue);
+                sliderFill = good ? VaeTheme.BRASS_FILL : VaeTheme.ACCENT_RED;
+            }
+            VaeDrawHelper.drawCalibrationSlider(gg, slX, cy, slW, ROW_CONTROL_H,
+                    ratio, anchorRatio, row.isBaseline, sliderFill, outOfRange);
+
+            if (showOperation) {
+                String operation = switch (row.operation) {
+                    case ADDITION -> "+N";
+                    case MULTIPLY_BASE -> "+%";
+                    case MULTIPLY_TOTAL -> "×%";
+                };
+                rowButton(gg, opX, cy, opW, operation, VaeTheme.ACCENT_COPPER, mx, my);
+                if (VaeDrawHelper.hit(mx, my, opX, cy, opW, ROW_CONTROL_H)) {
+                    tip.add("计算方式：" + row.operation.getFriendlyLabel() + "（点击切换）");
+                    tip.add(row.operation.getExplanation());
+                }
+            }
+            rowButton(gg, minusX, cy, STEPPER_W, "−", VaeTheme.TEXT_SECONDARY, mx, my);
+            if (inlineRowIndex != index) {
+                boolean valHov = VaeDrawHelper.hit(mx, my, valX, cy, valW, ROW_CONTROL_H);
+                VaeDrawHelper.drawInputCell(gg, valX, cy, valW, ROW_CONTROL_H, formatRowDisplay(row), VaeTheme.TEXT_PRIMARY, valHov);
+                if (valHov) tip.add("点击输入数值或算式（如 7*1.5），编辑时可用 Tab 切下一项");
+            }
+            rowButton(gg, plusX, cy, STEPPER_W, "+", VaeTheme.TEXT_SECONDARY, mx, my);
+        } else {
+            gg.fill(x + 8, cy + ROW_CONTROL_H / 2, revertX - 8, cy + ROW_CONTROL_H / 2 + 1, VaeTheme.ROW_SEPARATOR);
+            boolean revHov = VaeDrawHelper.hit(mx, my, revertX, cy, revertW, ROW_CONTROL_H);
+            VaeDrawHelper.drawIconButton(gg, revertX, cy, revertW, ROW_CONTROL_H, VaeIcon.RESET, 10,
+                    VaeDrawHelper.ButtonTone.STONE, VaeTheme.ACCENT_GOLD, revHov, true);
+            if (revHov) tip.add("恢复此属性");
+        }
+
+        activeRowZones.add(new RowHitZone(false, index, x, y, w, EDITOR_ROW - 1,
+                revertX, revertW, row.removed ? -1 : delX, 18,
+                opX, opW, plusX, valX, valW, minusX, slX, slW));
+        if (VaeDrawHelper.hit(mx, my, x, y, w, ROW_CONTROLS_Y) && tip.isEmpty()) {
+            tip.add(name);
+            if (advancedMode) tip.add(row.attributeId);
+            if (row.isBaseline) tip.add("原版默认值: " + formatValueForSemantic(row.semantic, row.baselineDisplayValue, row.operation, false));
+            if (!row.semantic.shortDesc().isBlank()) tip.add(row.semantic.shortDesc());
+            if (!row.traces.isEmpty()) tip.addAll(row.traces);
+            tip.add("拖动滑块靠近刻度线自动吸附原版值 · 按住 Shift 步进 ×5");
+        }
+    }
+
+    private void renderNbtRow(GuiGraphics gg, EditableNbtRow row, int index, int x, int y, int w, int visualIdx,
+                              int mx, int my, List<String> tip) {
+        String diffText;
+        int diffColor;
+        if (row.def.valueType() == NbtPropertyDef.ValueType.BOOLEAN) {
+            diffText = row.boolValue ? "开启" : "关闭";
+            diffColor = row.boolValue ? VaeTheme.ACCENT_GREEN : VaeTheme.TEXT_MUTED;
+        } else {
+            diffText = row.modified && Math.abs(row.numValue - row.origNum) > 0.0001
+                    ? AttributeSemantic.formatCompact(row.origNum) + " → " + AttributeSemantic.formatCompact(row.numValue)
+                    : AttributeSemantic.formatCompact(row.numValue);
+            diffColor = row.modified ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_MUTED;
+        }
+        drawRowSurfaceHeader(gg, x, y, w, visualIdx, row.def.zhName(), null, 0, null, null, row.modified,
+                diffText, diffColor, false, null, row.def.adapterId(), row.def.key(), mx, my, tip);
+
+        int cy = y + ROW_CONTROLS_Y;
+        int revertX = x + w - 22;
+        int plusX = revertX - STEPPER_W - 5;
+        int valW = 54;
+        int valX = plusX - valW - 3;
+        int minusX = valX - STEPPER_W - 3;
+        int slX = x + 8;
+        int slW = minusX - slX - 8;
+
+        iconRowButton(gg, revertX, cy, 18, VaeIcon.RESET, VaeDrawHelper.ButtonTone.STONE,
+                row.modified ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_DISABLED, mx, my, tip, "恢复原数值");
+
+        if (row.def.valueType() == NbtPropertyDef.ValueType.BOOLEAN) {
+            valW = 32;
+            valX = revertX - valW - 6;
+            boolean hov = VaeDrawHelper.hit(mx, my, valX, cy, valW, ROW_CONTROL_H);
+            gg.fill(x + 8, cy + ROW_CONTROL_H / 2, valX - 8, cy + ROW_CONTROL_H / 2 + 1, VaeTheme.ROW_SEPARATOR);
+            VaeDrawHelper.drawToggleSwitch(gg, valX + 2, cy + 2, 28, 13, row.boolValue, VaeTheme.ACCENT_GREEN, hov);
+            if (hov) tip.add(row.def.zhName() + "：" + (row.boolValue ? "开启" : "关闭"));
+        } else {
+            double ratio = CalibrationSliderMath.valueToRatio(row.numValue, row.def.min(), row.def.max(), row.def.step(), row.origNum, true);
+            double anchorRatio = CalibrationSliderMath.valueToRatio(row.origNum, row.def.min(), row.def.max(), row.def.step(), row.origNum, true);
+            VaeDrawHelper.drawCalibrationSlider(gg, slX, cy, slW, ROW_CONTROL_H, ratio, anchorRatio, true, VaeTheme.ACCENT_PURPLE, false);
+            rowButton(gg, minusX, cy, STEPPER_W, "−", VaeTheme.TEXT_SECONDARY, mx, my);
+            if (inlineRowIndex != -(index + 2)) {
+                boolean valHov = VaeDrawHelper.hit(mx, my, valX, cy, valW, ROW_CONTROL_H);
+                VaeDrawHelper.drawInputCell(gg, valX, cy, valW, ROW_CONTROL_H,
+                        AttributeSemantic.formatCompact(row.numValue), VaeTheme.TEXT_PRIMARY, valHov);
+                if (valHov) tip.add("点击输入数值或算式，编辑时可用 Tab 切下一项");
+            }
+            rowButton(gg, plusX, cy, STEPPER_W, "+", VaeTheme.TEXT_SECONDARY, mx, my);
+        }
+        activeRowZones.add(new RowHitZone(true, index, x, y, w, EDITOR_ROW - 1,
+                revertX, 18, -1, 0, -1, 0, plusX, valX, valW, minusX, slX, slW));
+        if (VaeDrawHelper.hit(mx, my, x, y, w, ROW_CONTROLS_Y) && tip.isEmpty()) {
+            tip.addAll(List.of(row.def.zhName(), row.def.description()));
+        }
+    }
+
+    private void drawRowSurfaceHeader(GuiGraphics gg, int x, int y, int w, int visualIdx, String name,
+                                      @Nullable VaeIcon statusIcon, int statusColor, @Nullable String statusTip,
+                                      @Nullable String batchJumpId, boolean modifiedDot, String rightText, int rightColor,
+                                      boolean strikeout, @Nullable String attrId, @Nullable String nbtAdapterId,
+                                      @Nullable String nbtKey, int mx, int my, List<String> tip) {
+        int h = EDITOR_ROW - 1;
+        boolean hovered = VaeDrawHelper.hit(mx, my, x, y, w, h);
+        int bg = hovered ? VaeTheme.BG_ROW_HOVER : (visualIdx % 2 == 0 ? VaeTheme.BG_ROW : VaeTheme.BG_ROW_ALT);
+        gg.fill(x, y, x + w, y + h, bg);
+        VaeDrawHelper.drawRowSeparator(gg, x, y + h, w);
+
+        if (attrId != null) {
+            VaeAttributeIcons.drawAttributeIcon(gg, attrId, x + 7, y + 5, 12);
+        } else if (nbtAdapterId != null) {
+            VaeAttributeIcons.drawNbtIcon(gg, nbtAdapterId, nbtKey, x + 7, y + 5, 12);
+        }
+        int titleX = x + 23;
+
+        int rightW = VaeDrawHelper.textWidth(rightText);
+        int extraW = (statusIcon != null ? 18 : 0) + (modifiedDot ? 10 : 0);
+        int nameMax = Math.max(30, x + w - rightW - extraW - titleX - 12);
+        String trimmedName = VaeDrawHelper.trim(name, nameMax);
+        VaeDrawHelper.drawText(gg, trimmedName, titleX, y + 6, strikeout ? VaeTheme.TEXT_MUTED : VaeTheme.TEXT_PRIMARY);
+        int trimmedNameW = VaeDrawHelper.textWidth(trimmedName);
+        if (strikeout) {
+            VaeDrawHelper.drawStrikethrough(gg, titleX, y + 6, trimmedNameW, VaeTheme.ACCENT_RED);
+        }
+        int bx = titleX + 5 + trimmedNameW;
+        int rightLimit = x + w - rightW - 10;
+        if (statusIcon != null && bx + 13 <= rightLimit) {
+            int sw = VaeDrawHelper.drawIconChip(gg, bx, y + 5, statusIcon, statusColor);
+            if (batchJumpId != null) {
+                headerButtons.add(new ButtonRect("jump_batch:" + batchJumpId, bx, y + 5, sw, 11));
+            }
+            if (statusTip != null && VaeDrawHelper.hit(mx, my, bx, y + 5, sw, 11)) {
+                tip.add(statusTip);
+            }
+        } else if (modifiedDot && bx + 6 <= rightLimit) {
+            VaeDrawHelper.drawStatusDot(gg, bx, y + 9, 4, VaeTheme.ACCENT_GOLD, true);
+            if (VaeDrawHelper.hit(mx, my, bx - 2, y + 6, 9, 10)) {
+                tip.add("已修改");
+            }
+        }
+        if (!rightText.isEmpty()) {
+            int rx = x + w - rightW - 7;
+            VaeDrawHelper.drawText(gg, rightText, rx, y + 6, rightColor);
+            if (strikeout) {
+                VaeDrawHelper.drawStrikethrough(gg, rx, y + 6, rightW, VaeTheme.TEXT_MUTED);
+            }
+        }
     }
 
     private void renderSpellHeader(GuiGraphics gg, int x, int y, int w, int clippedY, int mx, int my, List<String> tip) {
@@ -1346,14 +1882,12 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
             boolean canDec = awaitingSave == null && spellDraft.maxSpells > Math.max(1, spellDraft.spells.size());
             boolean canInc = awaitingSave == null && spellDraft.maxSpells < 15;
             action(gg, headerButtons, "spell:max_minus", cx, cy, 16, 17, "", VaeIcon.MINUS,
-                    VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_PRIMARY, canDec,
-                    mx, my, tip, "减少法术槽位");
+                    VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_PRIMARY, canDec, mx, my, tip, "减少法术槽位");
             cx += 18;
             VaeDrawHelper.drawInputCell(gg, cx, cy, 22, 17, String.valueOf(spellDraft.maxSpells), VaeTheme.TEXT_PRIMARY, false);
             cx += 24;
             action(gg, headerButtons, "spell:max_plus", cx, cy, 16, 17, "", VaeIcon.ADD,
-                    VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_PRIMARY, canInc,
-                    mx, my, tip, "增加法术槽位（最多 15）");
+                    VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_PRIMARY, canInc, mx, my, tip, "增加法术槽位（最多 15）");
             cx += 22;
 
             boolean labeledToggles = cx + 98 < x + w - 28;
@@ -1394,7 +1928,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         if (enabled) headerButtons.add(btn);
         gg.fill(x, y, x + w, y + h - 1, VaeTheme.BG_ROW);
         VaeDrawHelper.drawRowSeparator(gg, x, y + h - 1, w);
-        VaeDrawHelper.drawIconLabelButton(gg, x + 6, y + 3, w - 12, 19, VaeIcon.ADD, "法术",
+        VaeDrawHelper.drawIconLabelButton(gg, x + 6, y + 3, w - 12, 19, VaeIcon.ADD, "绑定法术",
                 VaeDrawHelper.ButtonTone.STONE, hov ? VaeTheme.ACCENT_PURPLE : VaeTheme.TEXT_SECONDARY, hov, enabled);
         if (hov && tip.isEmpty()) tip.add("从铁魔法法术库选择要绑定的法术");
     }
@@ -1432,7 +1966,10 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         int warnX = minusX - 13;
 
         if (y + cardH <= clippedY + 4) {
-            iconRowButton(gg, delX, cy, 18, VaeIcon.TRASH, VaeDrawHelper.ButtonTone.DANGER, VaeTheme.ACCENT_RED, mx, my, tip, "移除法术");
+            boolean delHov = VaeDrawHelper.hit(mx, my, delX, cy, 18, ROW_CONTROL_H);
+            iconRowButton(gg, delX, cy, 18, VaeIcon.TRASH,
+                    delHov ? VaeDrawHelper.ButtonTone.DANGER : VaeDrawHelper.ButtonTone.STONE,
+                    delHov ? VaeTheme.ACCENT_RED : VaeTheme.TEXT_MUTED, mx, my, tip, "移除法术");
             iconRowButton(gg, replaceX, cy, replaceW, VaeIcon.SWAP, VaeDrawHelper.ButtonTone.STONE, VaeTheme.BRASS_TEXT, mx, my, tip, "替换为其他法术");
 
             if (overMax) {
@@ -1480,381 +2017,170 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         }
     }
 
-    private void renderAttributeRow(GuiGraphics gg, EditableAttrRow row, int index, int x, int y, int w, int visualIdx,
-                                    int mx, int my, List<String> tip) {
-        String name = AttributeSemanticRegistry.getInstance().getLocalizedName(row.attributeId);
-        String diffText = buildAttrDiffText(row);
-        int diffColor = buildAttrDiffColor(row);
-        VaeIcon statusIcon = row.removed ? VaeIcon.CLOSE
-                : row.isPureAddition ? VaeIcon.ADD
-                : row.fromBatchOnly && !row.modifiedByUser ? VaeIcon.LAYERS : null;
-        int statusColor = row.removed ? VaeTheme.ACCENT_RED
-                : row.isPureAddition ? VaeTheme.ACCENT_GREEN
-                : VaeTheme.ACCENT_COPPER;
-        String statusTip = row.removed ? "已标记移除"
-                : row.isPureAddition ? "新增属性"
-                : row.fromBatchOnly && !row.modifiedByUser ? "受批量规则影响" : null;
-        boolean showModDot = row.modifiedByUser && row.isBaseline && !row.removed;
+    // ==================== Workspace 1: Right Unified Live Inspector ====================
 
-        drawRowSurfaceHeader(gg, x, y, w, visualIdx, name, statusIcon, statusColor, statusTip, showModDot,
-                diffText, diffColor, row.removed,
-                row.attributeId, null, null, mx, my, tip);
-
-        int cy = y + ROW_CONTROLS_Y;
-        int delX = x + w - 22;
-        boolean canRevert = row.isBaseline && (row.modifiedByUser || row.removed);
-        int revertW = row.removed ? 24 : 18;
-        int revertX = row.removed ? (x + w - revertW - 4) : (canRevert ? delX - 21 : -1);
-        int rightEdge = canRevert ? revertX - 5 : delX - 5;
-
-        int plusX = rightEdge - STEPPER_W;
-        int valW = 54;
-        int valX = plusX - valW - 3;
-        int minusX = valX - STEPPER_W - 3;
-        boolean showOperation = advancedMode || !row.isBaseline || row.operation != AttributeOperationMode.ADDITION;
-        int opW = 28;
-        int opX = showOperation ? minusX - opW - 5 : -1;
-        int slX = x + 8;
-        int slW = (showOperation ? opX : minusX) - slX - 8;
-
-        if (!row.removed) {
-            if (canRevert) {
-                iconRowButton(gg, revertX, cy, 18, VaeIcon.RESET, VaeDrawHelper.ButtonTone.STONE, VaeTheme.ACCENT_GOLD, mx, my, tip, "恢复原数值");
-            }
-            iconRowButton(gg, delX, cy, 18, VaeIcon.TRASH, VaeDrawHelper.ButtonTone.DANGER, VaeTheme.ACCENT_RED, mx, my, tip,
-                    row.isBaseline ? "移除自带属性" : "删除新增属性");
-            double ratio = (row.currentValue - row.semantic.softMin()) / Math.max(0.001, row.semantic.softMax() - row.semantic.softMin());
-            VaeDrawHelper.drawSlider(gg, slX, cy, slW, ROW_CONTROL_H, ratio, VaeTheme.BRASS_FILL, ratio < 0 || ratio > 1);
-            if (showOperation) {
-                String operation = switch (row.operation) {
-                    case ADDITION -> "+N";
-                    case MULTIPLY_BASE -> "+%";
-                    case MULTIPLY_TOTAL -> "×%";
-                };
-                rowButton(gg, opX, cy, opW, operation, VaeTheme.ACCENT_COPPER, mx, my);
-                if (VaeDrawHelper.hit(mx, my, opX, cy, opW, ROW_CONTROL_H)) {
-                    tip.add(row.operation.getFriendlyLabel());
-                    tip.add(row.operation.getExplanation());
-                }
-            }
-            rowButton(gg, minusX, cy, STEPPER_W, "−", VaeTheme.TEXT_SECONDARY, mx, my);
-            if (inlineRowIndex != index) {
-                boolean valHov = VaeDrawHelper.hit(mx, my, valX, cy, valW, ROW_CONTROL_H);
-                VaeDrawHelper.drawInputCell(gg, valX, cy, valW, ROW_CONTROL_H, formatRowDisplay(row), VaeTheme.TEXT_PRIMARY, valHov);
-                if (valHov) tip.add("点击输入数值或算式（如 7*1.5）");
-            }
-            rowButton(gg, plusX, cy, STEPPER_W, "+", VaeTheme.TEXT_SECONDARY, mx, my);
-        } else {
-            gg.fill(x + 8, cy + ROW_CONTROL_H / 2, revertX - 8, cy + ROW_CONTROL_H / 2 + 1, VaeTheme.ROW_SEPARATOR);
-            boolean revHov = VaeDrawHelper.hit(mx, my, revertX, cy, revertW, ROW_CONTROL_H);
-            VaeDrawHelper.drawIconButton(gg, revertX, cy, revertW, ROW_CONTROL_H, VaeIcon.RESET, 10,
-                    VaeDrawHelper.ButtonTone.STONE, VaeTheme.ACCENT_GOLD, revHov, true);
-            if (revHov) tip.add("恢复此属性");
-        }
-
-        activeRowZones.add(new RowHitZone(false, index, x, y, w, EDITOR_ROW - 1,
-                revertX, revertW, row.removed ? -1 : delX, 18,
-                opX, opW, plusX, valX, valW, minusX, slX, slW));
-        if (VaeDrawHelper.hit(mx, my, x, y, w, ROW_CONTROLS_Y) && tip.isEmpty()) {
-            tip.add(name);
-            if (advancedMode) tip.add(row.attributeId);
-            if (row.isBaseline) tip.add("默认值: " + formatValueForSemantic(row.semantic, row.baselineDisplayValue, row.operation, false));
-            if (!row.semantic.shortDesc().isBlank()) tip.add(row.semantic.shortDesc());
-            if (!row.traces.isEmpty()) tip.addAll(row.traces);
-            tip.add("按住 Shift 步进 ×5 · 按住 Ctrl 精细微调");
-        }
-    }
-
-    private String buildAttrDiffText(EditableAttrRow row) {
-        if (row.removed) {
-            return formatValueForSemantic(row.semantic, row.baselineDisplayValue, row.operation, false);
-        }
-        if (row.isPureAddition || !row.isBaseline) {
-            return formatRowDisplay(row);
-        }
-        double diff = row.currentValue - row.baselineDisplayValue;
-        if (!row.modifiedByUser && Math.abs(diff) < 0.0001) {
-            return formatRowDisplay(row);
-        }
-        String baseStr = formatValueForSemantic(row.semantic, row.baselineDisplayValue, row.operation, false);
-        String curStr = formatRowDisplay(row);
-        if (Math.abs(diff) < 0.0001) return curStr;
-        String deltaStr;
-        if (row.semantic.playerBaseOffset() != 0.0 && row.operation == AttributeOperationMode.ADDITION) {
-            deltaStr = (diff > 0 ? "+" : "") + AttributeSemantic.formatCompact(diff);
-        } else {
-            deltaStr = row.semantic.formatValue(diff, row.operation, true);
-        }
-        return baseStr + " → " + curStr + " (" + deltaStr + ")";
-    }
-
-    private int buildAttrDiffColor(EditableAttrRow row) {
-        if (row.removed) return VaeTheme.TEXT_MUTED;
-        if (row.isPureAddition) {
-            boolean good = row.semantic.higherIsBetter() ? row.currentValue >= 0 : row.currentValue <= 0;
-            return good ? VaeTheme.ACCENT_GREEN : VaeTheme.ACCENT_RED;
-        }
-        double diff = row.currentValue - row.baselineDisplayValue;
-        if (Math.abs(diff) < 0.0001) return VaeTheme.TEXT_MUTED;
-        boolean good = row.semantic.higherIsBetter() ? diff > 0 : diff < 0;
-        return good ? VaeTheme.ACCENT_GREEN : VaeTheme.ACCENT_RED;
-    }
-
-    private static String formatValueForSemantic(AttributeSemantic sem, double value, AttributeOperationMode op, boolean signed) {
-        if (sem.playerBaseOffset() != 0.0 && op == AttributeOperationMode.ADDITION) {
-            return AttributeSemantic.formatCompact(value);
-        }
-        return sem.formatValue(value, op, signed);
-    }
-
-    private void renderNbtRow(GuiGraphics gg, EditableNbtRow row, int index, int x, int y, int w, int visualIdx,
-                              int mx, int my, List<String> tip) {
-        String diffText;
-        int diffColor;
-        if (row.def.valueType() == NbtPropertyDef.ValueType.BOOLEAN) {
-            diffText = "";
-            diffColor = VaeTheme.TEXT_MUTED;
-        } else {
-            diffText = row.modified && Math.abs(row.numValue - row.origNum) > 0.0001
-                    ? AttributeSemantic.formatCompact(row.origNum) + " → " + AttributeSemantic.formatCompact(row.numValue)
-                    : AttributeSemantic.formatCompact(row.numValue);
-            diffColor = row.modified ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_MUTED;
-        }
-        drawRowSurfaceHeader(gg, x, y, w, visualIdx, row.def.zhName(), null, 0, null, row.modified,
-                diffText, diffColor, false,
-                null, row.def.adapterId(), row.def.key(), mx, my, tip);
-
-        int cy = y + ROW_CONTROLS_Y;
-        int revertX = x + w - 22;
-        int plusX = revertX - STEPPER_W - 5;
-        int valW = 54;
-        int valX = plusX - valW - 3;
-        int minusX = valX - STEPPER_W - 3;
-        int slX = x + 8;
-        int slW = minusX - slX - 8;
-
-        iconRowButton(gg, revertX, cy, 18, VaeIcon.RESET, VaeDrawHelper.ButtonTone.STONE,
-                row.modified ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_DISABLED, mx, my, tip, "恢复原数值");
-
-        if (row.def.valueType() == NbtPropertyDef.ValueType.BOOLEAN) {
-            valW = 32;
-            valX = revertX - valW - 6;
-            boolean hov = VaeDrawHelper.hit(mx, my, valX, cy, valW, ROW_CONTROL_H);
-            gg.fill(x + 8, cy + ROW_CONTROL_H / 2, valX - 8, cy + ROW_CONTROL_H / 2 + 1, VaeTheme.ROW_SEPARATOR);
-            VaeDrawHelper.drawToggleSwitch(gg, valX + 2, cy + 2, 28, 13, row.boolValue, VaeTheme.ACCENT_GREEN, hov);
-            if (hov) tip.add(row.def.zhName() + "：" + (row.boolValue ? "开启" : "关闭"));
-        } else {
-            double ratio = (row.numValue - row.def.min()) / Math.max(0.001, row.def.max() - row.def.min());
-            VaeDrawHelper.drawSlider(gg, slX, cy, slW, ROW_CONTROL_H, ratio, VaeTheme.ACCENT_PURPLE, false);
-            rowButton(gg, minusX, cy, STEPPER_W, "−", VaeTheme.TEXT_SECONDARY, mx, my);
-            if (inlineRowIndex != -(index + 2)) {
-                boolean valHov = VaeDrawHelper.hit(mx, my, valX, cy, valW, ROW_CONTROL_H);
-                VaeDrawHelper.drawInputCell(gg, valX, cy, valW, ROW_CONTROL_H,
-                        AttributeSemantic.formatCompact(row.numValue), VaeTheme.TEXT_PRIMARY, valHov);
-                if (valHov) tip.add("点击输入数值或算式");
-            }
-            rowButton(gg, plusX, cy, STEPPER_W, "+", VaeTheme.TEXT_SECONDARY, mx, my);
-        }
-        activeRowZones.add(new RowHitZone(true, index, x, y, w, EDITOR_ROW - 1,
-                revertX, 18, -1, 0, -1, 0, plusX, valX, valW, minusX, slX, slW));
-        if (VaeDrawHelper.hit(mx, my, x, y, w, ROW_CONTROLS_Y) && tip.isEmpty()) {
-            tip.addAll(List.of(row.def.zhName(), row.def.description()));
-        }
-    }
-
-    private void drawRowSurfaceHeader(GuiGraphics gg, int x, int y, int w, int visualIdx, String name,
-                                      @Nullable VaeIcon statusIcon, int statusColor, @Nullable String statusTip,
-                                      boolean modifiedDot, String rightText, int rightColor, boolean strikeout,
-                                      @Nullable String attrId, @Nullable String nbtAdapterId, @Nullable String nbtKey,
-                                      int mx, int my, List<String> tip) {
-        int h = EDITOR_ROW - 1;
-        boolean hovered = VaeDrawHelper.hit(mx, my, x, y, w, h);
-        int bg = hovered ? VaeTheme.BG_ROW_HOVER : (visualIdx % 2 == 0 ? VaeTheme.BG_ROW : VaeTheme.BG_ROW_ALT);
-        gg.fill(x, y, x + w, y + h, bg);
-        VaeDrawHelper.drawRowSeparator(gg, x, y + h, w);
-
-        if (attrId != null) {
-            VaeAttributeIcons.drawAttributeIcon(gg, attrId, x + 7, y + 5, 12);
-        } else if (nbtAdapterId != null) {
-            VaeAttributeIcons.drawNbtIcon(gg, nbtAdapterId, nbtKey, x + 7, y + 5, 12);
-        }
-        int titleX = x + 23;
-
-        int rightW = VaeDrawHelper.textWidth(rightText);
-        int extraW = (statusIcon != null ? 18 : 0) + (modifiedDot ? 10 : 0);
-        int nameMax = Math.max(30, x + w - rightW - extraW - titleX - 12);
-        String trimmedName = VaeDrawHelper.trim(name, nameMax);
-        VaeDrawHelper.drawText(gg, trimmedName, titleX, y + 6, strikeout ? VaeTheme.TEXT_MUTED : VaeTheme.TEXT_PRIMARY);
-        int trimmedNameW = VaeDrawHelper.textWidth(trimmedName);
-        if (strikeout) {
-            VaeDrawHelper.drawStrikethrough(gg, titleX, y + 6, trimmedNameW, VaeTheme.ACCENT_RED);
-        }
-        int bx = titleX + 5 + trimmedNameW;
-        int rightLimit = x + w - rightW - 10;
-        if (statusIcon != null && bx + 13 <= rightLimit) {
-            int sw = VaeDrawHelper.drawIconChip(gg, bx, y + 5, statusIcon, statusColor);
-            if (statusTip != null && VaeDrawHelper.hit(mx, my, bx, y + 5, sw, 11)) {
-                tip.add(statusTip);
-            }
-        } else if (modifiedDot && bx + 6 <= rightLimit) {
-            VaeDrawHelper.drawStatusDot(gg, bx, y + 9, 4, VaeTheme.ACCENT_GOLD, true);
-            if (VaeDrawHelper.hit(mx, my, bx - 2, y + 6, 9, 10)) {
-                tip.add("已修改");
-            }
-        }
-        if (!rightText.isEmpty()) {
-            int rx = x + w - rightW - 7;
-            VaeDrawHelper.drawText(gg, rightText, rx, y + 6, rightColor);
-            if (strikeout) {
-                VaeDrawHelper.drawStrikethrough(gg, rx, y + 6, rightW, VaeTheme.TEXT_MUTED);
-            }
-        }
-    }
-
-    private void iconRowButton(GuiGraphics gg, int x, int y, int w, VaeIcon icon, VaeDrawHelper.ButtonTone tone, int fg,
-                               int mx, int my, List<String> tip, String help) {
-        boolean hovered = VaeDrawHelper.hit(mx, my, x, y, w, ROW_CONTROL_H);
-        boolean enabled = fg != VaeTheme.TEXT_DISABLED;
-        VaeDrawHelper.drawIconButton(gg, x, y, w, ROW_CONTROL_H, icon, 10, tone, fg, hovered, enabled);
-        if (hovered && help != null && !help.isBlank()) tip.add(help);
-    }
-
-    private void rowButton(GuiGraphics gg, int x, int y, int w, String label, int color, int mx, int my) {
-        boolean hovered = VaeDrawHelper.hit(mx, my, x, y, w, ROW_CONTROL_H);
-        if ("+".equals(label) || "−".equals(label)) {
-            VaeDrawHelper.drawIconButton(gg, x, y, w, ROW_CONTROL_H,
-                    "+".equals(label) ? VaeIcon.ADD : VaeIcon.MINUS, 9,
-                    VaeDrawHelper.ButtonTone.STONE, color, hovered, true);
-            return;
-        }
-        VaeDrawHelper.drawButton(gg, x, y, w, ROW_CONTROL_H, label,
-                VaeDrawHelper.ButtonTone.STONE, color, hovered, true);
-    }
-
-    private void renderAnalysis(GuiGraphics gg, int mx, int my, List<String> tip) {
+    private void renderInspector(GuiGraphics gg, int mx, int my, List<String> tip) {
         analysis.ensureTabForMode(advancedMode);
         int x = rightX;
         int w = rightW;
-        panelTitle(gg, VaeIcon.CHART, "预览", x, bodyY + 4, w);
-        String[] tabs = advancedMode ? new String[]{"预览", "对比", "数据"} : new String[]{"预览", "对比"};
-        VaeIcon[] tabIcons = advancedMode
-                ? new VaeIcon[]{VaeIcon.EYE, VaeIcon.CHART, VaeIcon.DATA}
-                : new VaeIcon[]{VaeIcon.EYE, VaeIcon.CHART};
-        String[] tabTips = advancedMode
-                ? new String[]{"游戏内悬停效果", "修改前后对比", "修饰器与 SNBT 数据"}
-                : new String[]{"游戏内悬停效果", "修改前后对比"};
-        int tabW = (w - (tabs.length - 1) * 3) / tabs.length;
-        for (int i = 0; i < tabs.length; i++) {
-            boolean act = analysis.tab() == i;
-            action(gg, analysisButtons, "analysis:" + i, x + i * (tabW + 3), bodyY + 22, tabW, 18,
-                    tabs[i], tabIcons[i],
-                    act ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
-                    act ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY, true, mx, my, tip, tabTips[i]);
+
+        int collapseW = 16;
+        int headerRight = x + w - collapseW - 3;
+        VaeIcon.EYE.drawCentered(gg, x + 5.5f, bodyY + 10f, 10f, VaeTheme.BRASS_TEXT);
+        VaeDrawHelper.drawText(gg, "实感检视", x + 14, bodyY + 5, VaeTheme.TEXT_PRIMARY);
+
+        // Only show [实感 | 数据] segmented switch when Advanced Mode is active!
+        if (advancedMode) {
+            int segW = Math.min(76, Math.max(54, headerRight - (x + 62)));
+            if (segW >= 54) {
+                int segX = headerRight - segW;
+                VaeDrawHelper.drawSegmentedWell(gg, segX, bodyY + 1, segW, 18);
+                int half = (segW - 4) / 2;
+                ButtonRect t0 = new ButtonRect("analysis:0", segX + 2, bodyY + 3, half, 14);
+                analysisButtons.add(t0);
+                VaeDrawHelper.drawSegmentItem(gg, t0.x(), t0.y(), t0.w(), t0.h(), null, "实感",
+                        analysis.tab() == 0, VaeDrawHelper.ButtonTone.SELECTED, t0.hit(mx, my), true);
+                ButtonRect t1 = new ButtonRect("analysis:1", segX + 2 + half, bodyY + 3, segW - 4 - half, 14);
+                analysisButtons.add(t1);
+                VaeDrawHelper.drawSegmentItem(gg, t1.x(), t1.y(), t1.w(), t1.h(), null, "数据",
+                        analysis.tab() == 1, VaeDrawHelper.ButtonTone.SELECTED, t1.hit(mx, my), true);
+            }
         }
-        int y = bodyY + 45;
-        int h = bodyY + bodyH - y - 4;
+
+        action(gg, analysisButtons, "toggle_inspector", x + w - collapseW, bodyY + 1, collapseW, 18, "", VaeIcon.CHEVRON_RIGHT,
+                VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_MUTED, true, mx, my, tip, "收起右侧检视面板");
+
+        int y = bodyY + 23;
+        int h = bodyY + bodyH - y - 2;
         analysis.render(this, gg, x, y, w, h, mx, my, selectedStack, activeSlot, selectedItemId, instanceMode,
                 this::collectCandidateAttrEntries, collectNbtPreviewEntries(),
                 origSpellState, spellDraft != null ? spellDraft.toState() : null, draftChanges > 0, tip);
     }
 
-    private void panelTitle(GuiGraphics gg, VaeIcon icon, String title, int x, int y, int w) {
-        icon.drawCentered(gg, x + 6f, y + 7.5f, 11f, VaeTheme.BRASS_TEXT);
-        VaeDrawHelper.drawHeading(gg, title, x + 16, y + 1, w - 16, VaeTheme.TEXT_PRIMARY);
-    }
+    // ==================== Workspace 1: Bottom Action Bar ====================
 
     private void renderBottomBar(GuiGraphics gg, int mx, int my, List<String> tip) {
-        int y = winY + winH - 33;
+        int y = winY + winH - BOTTOM_BAR_H;
         VaeDrawHelper.drawGrooveH(gg, winX + 2, y, winW - 4);
         gg.fill(winX + 2, y + 2, winX + winW - 2, winY + winH - 2, VaeTheme.BG_HEADER);
-        int x = winX + GAP;
-        int resetW = 48;
-        action(gg, bottomButtons, "reset", x, y + 7, resetW, 20, "还原", VaeIcon.RESET,
-                VaeDrawHelper.ButtonTone.DANGER, VaeTheme.ACCENT_RED, awaitingSave == null, mx, my, tip,
-                instanceMode ? "还原这件物品的所有修改" : "恢复默认属性");
-        int statusX = x + resetW + 5;
-        if (draftChanges > 0 && awaitingSave == null) {
-            int discW = 48;
-            action(gg, bottomButtons, "discard", statusX, y + 7, discW, 20, "放弃", VaeIcon.CLOSE,
-                    VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_SECONDARY, true, mx, my, tip, "放弃未保存改动");
-            statusX += discW + 7;
-        }
-        boolean pending = awaitingSave != null;
-        String saveLbl = pending ? "…" : draftChanges > 0 ? "保存(" + draftChanges + ")" : "保存";
-        int saveW = Math.max(58, VaeDrawHelper.textWidth(saveLbl) + 26);
-        int saveX = winX + winW - saveW - GAP;
-        int templateX = saveX - 27;
-        action(gg, bottomButtons, "preset", templateX, y + 7, 22, 20, "", VaeIcon.BOOKMARK,
-                VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_SECONDARY, awaitingSave == null, mx, my, tip, "存为模板");
 
-        int availStatusW = templateX - statusX - 6;
-        if (availStatusW >= 16) {
-            if (pending) {
-                VaeDrawHelper.drawStatusDot(gg, statusX + 2, y + 15, 5, VaeTheme.ACCENT_GOLD, true);
-                if (VaeDrawHelper.hit(mx, my, statusX, y + 9, 14, 16)) tip.add("正在保存…");
-            } else if (draftChanges > 0) {
-                VaeDrawHelper.drawStatusDot(gg, statusX + 2, y + 15, 4, VaeTheme.ACCENT_GOLD, true);
-                String cnt = String.valueOf(draftChanges);
-                VaeDrawHelper.drawText(gg, cnt, statusX + 10, VaeDrawHelper.centeredTextY(y + 7, 20), VaeTheme.ACCENT_GOLD);
-                if (VaeDrawHelper.hit(mx, my, statusX, y + 9, 14 + VaeDrawHelper.textWidth(cnt), 16)) {
-                    tip.add(draftChanges + " 项未保存修改");
-                }
-            } else {
-                VaeIcon.CHECK.drawCentered(gg, statusX + 6f, y + 17f, 10f, VaeTheme.ACCENT_GREEN);
-                if (VaeDrawHelper.hit(mx, my, statusX, y + 9, 14, 16)) tip.add("已生效");
+        int by = y + 7;
+        int x = winX + GAP;
+
+        // Left: Persistent item-level actions (clearly separated from draft actions on the right!)
+        boolean hasSavedOrInst = instanceMode
+                ? InstanceNbtEditor.hasInstanceSnapshot(selectedStack)
+                : RuleEngine.getInstance().getRuleSet().itemRules.containsKey(selectedItemId);
+        boolean canReset = awaitingSave == null && hasSavedOrInst;
+        int resetW = 66;
+        ButtonRect resetBtn = new ButtonRect("reset", x, by, resetW, 20);
+        boolean resetHov = resetBtn.hit(mx, my);
+        action(gg, bottomButtons, "reset", x, by, resetW, 20, "恢复原版", VaeIcon.RESET,
+                (canReset && resetHov) ? VaeDrawHelper.ButtonTone.DANGER : VaeDrawHelper.ButtonTone.STONE,
+                !canReset ? VaeTheme.TEXT_DISABLED : (resetHov ? VaeTheme.ACCENT_RED : VaeTheme.TEXT_SECONDARY),
+                canReset, mx, my, tip,
+                instanceMode ? "清除此件物品的所有单件修改并恢复原貌" : "清除该物品的单品全局规则并恢复原版默认数值");
+
+        boolean hasAnyEdits = !collectCandidateAttrEntries().isEmpty() || !collectCandidateNbtRules().isEmpty();
+        int tplX = x + resetW + 5;
+        int tplW = winW >= 540 ? 66 : 22;
+        action(gg, bottomButtons, "preset", tplX, by, tplW, 20, winW >= 540 ? "存为模板" : "", VaeIcon.BOOKMARK,
+                VaeDrawHelper.ButtonTone.STONE, hasAnyEdits ? VaeTheme.TEXT_SECONDARY : VaeTheme.TEXT_DISABLED,
+                awaitingSave == null && hasAnyEdits, mx, my, tip, "把当前属性配置另存为可复用模板");
+
+        // Right: Draft Staging & Save CTA
+        boolean pending = awaitingSave != null;
+        String saveLbl = pending ? "保存中…" : (draftChanges > 0 ? "保存并生效(" + draftChanges + ")" : "已生效");
+        int saveW = Math.max(76, VaeDrawHelper.textWidth(saveLbl) + 26);
+        int saveX = winX + winW - saveW - GAP;
+        boolean canSave = draftChanges > 0 && !pending;
+        action(gg, bottomButtons, "save", saveX, by, saveW, 20, saveLbl,
+                canSave ? VaeIcon.SAVE : VaeIcon.CHECK,
+                canSave ? VaeDrawHelper.ButtonTone.BRASS : VaeDrawHelper.ButtonTone.STONE,
+                canSave ? VaeTheme.TEXT_DARK : (pending ? VaeTheme.ACCENT_GOLD : VaeTheme.ACCENT_GREEN),
+                canSave, mx, my, tip, canSave ? "保存修改并立即生效（Ctrl+S）" : "所有改动已保存并生效");
+
+        int rightCursor = saveX - 6;
+        if (draftChanges > 0 && !pending) {
+            int discW = 64;
+            int discX = rightCursor - discW;
+            action(gg, bottomButtons, "discard", discX, by, discW, 20, "撤销改动", VaeIcon.CLOSE,
+                    VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_SECONDARY, true, mx, my, tip, "仅放弃本次未保存草稿，保留已保存规则");
+            rightCursor = discX - 8;
+
+            String dirtyTxt = draftChanges + " 项未保存";
+            int dw = VaeDrawHelper.textWidth(dirtyTxt) + 10;
+            if (rightCursor - dw > tplX + tplW + 6) {
+                VaeDrawHelper.drawStatusDot(gg, rightCursor - dw, y + 15, 4, VaeTheme.ACCENT_GOLD, true);
+                VaeDrawHelper.drawText(gg, dirtyTxt, rightCursor - dw + 8, VaeDrawHelper.centeredTextY(by, 20), VaeTheme.ACCENT_GOLD);
             }
         }
-        boolean canSave = draftChanges > 0 && !pending;
-        action(gg, bottomButtons, "save", saveX, y + 7, saveW, 20, saveLbl, VaeIcon.SAVE,
-                canSave ? VaeDrawHelper.ButtonTone.BRASS : VaeDrawHelper.ButtonTone.STONE,
-                canSave ? VaeTheme.TEXT_DARK : VaeTheme.TEXT_DISABLED,
-                canSave, mx, my, tip, "保存并生效（Ctrl+S）");
     }
 
-    private void renderMoreMenu(GuiGraphics gg, int mx, int my, List<String> tip) {
-        record MenuItem(String id, String label, VaeIcon icon, @Nullable Boolean toggleState) {}
-        List<MenuItem> items = List.of(
-                new MenuItem("batch", "批量修改", VaeIcon.LAYERS, null),
-                new MenuItem("manager", "规则管理", VaeIcon.DATA, null),
-                new MenuItem("templates", "配装模板", VaeIcon.BOOKMARK, null),
-                new MenuItem("undo", "撤销", VaeIcon.UNDO, null),
-                new MenuItem("redo", "重做", VaeIcon.REDO, null),
-                new MenuItem("advanced", "专业视图", VaeIcon.SLIDERS, advancedMode),
-                new MenuItem("scale", "缩放 · " + getScaleModeLabel(), VaeIcon.EYE, null),
-                new MenuItem("compact", "精简窗口", VaeIcon.BOLT, compactMode)
+    // ==================== Popovers & 3-Way Confirmation ====================
+
+    private void renderSettingsMenu(GuiGraphics gg, int mx, int my, List<String> tip) {
+        record SettingItem(String id, String label, VaeIcon icon, @Nullable Boolean toggleState) {}
+        List<SettingItem> items = List.of(
+                new SettingItem("advanced", "专业视图（ID/SNBT）", VaeIcon.DATA, advancedMode),
+                new SettingItem("scale", "界面缩放 · " + getScaleModeLabel(), VaeIcon.EYE, null),
+                new SettingItem("compact", "精简窗口模式", VaeIcon.BOLT, compactMode)
         );
-        int w = 128;
-        int x = winX + winW - w - 12;
-        int y = winY + 36;
+        int w = 152;
+        int x = winX + winW - w - 10;
+        int y = winY + TOP_BAR_H + 2;
         gg.pose().pushPose();
         gg.pose().translate(0, 0, 260);
-        VaeDrawHelper.drawFloatingFrame(gg, x, y, w, 8 + items.size() * 19);
+        VaeDrawHelper.drawFloatingFrame(gg, x, y, w, 8 + items.size() * 20);
         for (int i = 0; i < items.size(); i++) {
-            MenuItem item = items.get(i);
-            int iy = y + 4 + i * 19;
-            ButtonRect btn = new ButtonRect(item.id(), x + 4, iy, w - 8, 17);
+            SettingItem item = items.get(i);
+            int iy = y + 4 + i * 20;
+            ButtonRect btn = new ButtonRect(item.id(), x + 4, iy, w - 8, 18);
             popupButtons.add(btn);
             boolean hov = btn.hit(mx, my);
             if (hov) {
                 gg.fill(btn.x(), btn.y(), btn.x() + btn.w(), btn.y() + btn.h(), VaeTheme.BG_ROW_HOVER);
             }
-            item.icon().drawCentered(gg, btn.x() + 10f, iy + 8.5f, 10f, hov ? VaeTheme.BRASS_TEXT : VaeTheme.TEXT_SECONDARY);
+            item.icon().drawCentered(gg, btn.x() + 10f, iy + 9f, 10f, hov ? VaeTheme.BRASS_TEXT : VaeTheme.TEXT_SECONDARY);
             int rightReserve = item.toggleState() != null ? 26 : 6;
             VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(item.label(), btn.w() - 20 - rightReserve),
-                    btn.x() + 19, VaeDrawHelper.centeredTextY(iy, 17), VaeTheme.TEXT_PRIMARY);
+                    btn.x() + 19, VaeDrawHelper.centeredTextY(iy, 18), VaeTheme.TEXT_PRIMARY);
             if (item.toggleState() != null) {
-                VaeDrawHelper.drawToggleSwitch(gg, btn.x() + btn.w() - 25, iy + 3, 20, 11,
+                VaeDrawHelper.drawToggleSwitch(gg, btn.x() + btn.w() - 25, iy + 3, 20, 12,
                         item.toggleState(), VaeTheme.BRASS_FILL, hov);
             }
         }
         gg.pose().popPose();
     }
 
-    private void renderPresets(GuiGraphics gg, int mx, int my, List<String> tip) {
+    private void renderScalePopover(GuiGraphics gg, int mx, int my, List<String> tip) {
+        if (scaleBtnRect == null) return;
+        int w = 128;
+        int h = 8 + SCALE_OPTIONS.length * 20;
+        int x = Mth.clamp(scaleBtnRect.x() + scaleBtnRect.w() - w, winX + 6, winX + winW - w - 6);
+        int y = Math.min(scaleBtnRect.y() + scaleBtnRect.h() + 2, winY + winH - h - 6);
+        gg.pose().pushPose();
+        gg.pose().translate(0, 0, 260);
+        VaeDrawHelper.drawFloatingFrame(gg, x, y, w, h);
+        for (int i = 0; i < SCALE_OPTIONS.length; i++) {
+            String[] opt = SCALE_OPTIONS[i];
+            int iy = y + 4 + i * 20;
+            ButtonRect btn = new ButtonRect("mult:" + opt[0], x + 4, iy, w - 8, 18);
+            popupButtons.add(btn);
+            boolean hov = btn.hit(mx, my);
+            if (hov) gg.fill(btn.x(), btn.y(), btn.x() + btn.w(), btn.y() + btn.h(), VaeTheme.BG_ROW_HOVER);
+            VaeDrawHelper.drawText(gg, opt[1], btn.x() + 6, VaeDrawHelper.centeredTextY(iy, 18), VaeTheme.ACCENT_COPPER);
+            VaeDrawHelper.drawText(gg, opt[2], btn.x() + 44, VaeDrawHelper.centeredTextY(iy, 18), VaeTheme.TEXT_SECONDARY);
+        }
+        gg.pose().popPose();
+    }
+
+    private void renderPresetsPopover(GuiGraphics gg, int mx, int my, List<String> tip) {
         List<RulePreset> presets = getAllPresets();
-        int x = centerX;
-        int y = Math.min(editorListTop - 3, winY + winH - 122);
-        int w = Math.min(238, centerW);
+        int w = Math.min(238, Math.max(176, centerW));
+        int anchorX = presetBtnRect != null ? presetBtnRect.x() + presetBtnRect.w() - w : centerX;
+        int x = Mth.clamp(anchorX, winX + 6, winX + winW - w - 6);
+        int y = Math.min(editorListTop - 2, winY + winH - 122);
         int visible = Math.min(presets.size(), Math.max(1, (winY + winH - y - 38) / 26));
         int h = visible * 26 + 10;
         presetScroll = Mth.clamp(presetScroll, 0, Math.max(0, presets.size() - visible));
@@ -1883,10 +2209,10 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
     }
 
     private void renderConfirmation(GuiGraphics gg, int mx, int my, List<String> tip) {
-        int w = Math.min(312, winW - 32);
+        int w = Math.min(340, winW - 24);
         int x = (vWidth - w) / 2;
         List<String> lines = VaeDrawHelper.wrap(confirmation.message(), w - 24);
-        int h = 80 + 12 * (lines.size() - 1);
+        int h = 84 + 12 * Math.max(0, lines.size() - 1);
         int y = (vHeight - h) / 2;
         gg.pose().pushPose();
         gg.pose().translate(0, 0, 300);
@@ -1899,109 +2225,100 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
             VaeDrawHelper.drawText(gg, lines.get(i), x + 12, y + 36 + i * 12, VaeTheme.TEXT_SECONDARY);
         }
         int buttonY = y + h - 28;
-        action(gg, popupButtons, "cancel", x + w - 148, buttonY, 66, 20, confirmation.cancelLabel(), null,
-                VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_PRIMARY, true, mx, my, tip, null);
-        action(gg, popupButtons, "confirm", x + w - 76, buttonY, 64, 20, confirmation.acceptLabel(), null,
-                VaeDrawHelper.ButtonTone.DANGER_SOLID, VaeTheme.TEXT_DARK, true, mx, my, tip, null);
+        int rx = x + w - 12;
+        if (confirmation.saveAndContinue() != null) {
+            // 3-way Save & Continue | Discard | Stay dialog
+            int saveW = 78;
+            rx -= saveW;
+            action(gg, popupButtons, "save_continue", rx, buttonY, saveW, 20, "保存并继续", VaeIcon.SAVE,
+                    VaeDrawHelper.ButtonTone.BRASS, VaeTheme.TEXT_DARK, true, mx, my, tip, "保存当前修改后再继续切换");
+            rx -= 6;
+            int discW = 64;
+            rx -= discW;
+            action(gg, popupButtons, "confirm", rx, buttonY, discW, 20, confirmation.acceptLabel(), null,
+                    VaeDrawHelper.ButtonTone.DANGER, VaeTheme.ACCENT_RED, true, mx, my, tip, "不保存草稿直接切换");
+            rx -= 6;
+            int cancelW = 64;
+            rx -= cancelW;
+            action(gg, popupButtons, "cancel", rx, buttonY, cancelW, 20, confirmation.cancelLabel(), null,
+                    VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_PRIMARY, true, mx, my, tip, null);
+        } else {
+            int okW = 68;
+            rx -= okW;
+            action(gg, popupButtons, "confirm", rx, buttonY, okW, 20, confirmation.acceptLabel(), null,
+                    VaeDrawHelper.ButtonTone.DANGER_SOLID, VaeTheme.TEXT_DARK, true, mx, my, tip, null);
+            rx -= 6;
+            int cancelW = 64;
+            rx -= cancelW;
+            action(gg, popupButtons, "cancel", rx, buttonY, cancelW, 20, confirmation.cancelLabel(), null,
+                    VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_PRIMARY, true, mx, my, tip, null);
+        }
         gg.pose().popPose();
     }
 
-    private void action(GuiGraphics gg, List<ButtonRect> hits, String id, int x, int y, int w, int h,
-                        String label, @Nullable VaeIcon icon, VaeDrawHelper.ButtonTone tone, int color, boolean enabled,
-                        int mx, int my, List<String> tip, @Nullable String help) {
-        ButtonRect button = new ButtonRect(id, x, y, w, h);
-        boolean hovered = button.hit(mx, my);
-        if (enabled) hits.add(button);
-        if (hovered && help != null && !help.isBlank()) tip.add(help);
-        if (icon == null) {
-            VaeDrawHelper.drawButton(gg, x, y, w, h, label, tone, color, hovered, enabled);
-        } else if (label.isEmpty()) {
-            VaeDrawHelper.drawIconButton(gg, x, y, w, h, icon, 11, tone, color, hovered, enabled);
-        } else {
-            VaeDrawHelper.drawIconLabelButton(gg, x, y, w, h, icon, label, tone, color, hovered, enabled);
-        }
-    }
-
-    private List<RulePreset> getAllPresets() {
-        List<RulePreset> all = new ArrayList<>(VaeRuleSet.getBuiltInPresets());
-        all.addAll(RuleEngine.getInstance().getRuleSet().customPresets);
-        return all;
-    }
-
-    private void openModDropdown() {
-        if (modBtnRect == null) return;
-        List<SearchableDropdownOverlay.Option> options = VaeModMeta.buildModOptions(modItemCounts, "全部模组", true);
-        dropdown.open(modBtnRect.x(), modBtnRect.y(), modBtnRect.w(), modBtnRect.h(), vWidth, vHeight,
-                true, "搜索模组…", options, List.of(), "", activeModFilter, picked -> {
-                    activeModFilter = picked;
-                    itemScroll = 0;
-                    refreshFilteredItems();
-                });
-    }
-
-    private void openSlotDropdown() {
-        if (slotBtnRect == null) return;
-        SlotTarget defaultSlot = ItemClassifier.resolveDefaultSlot(selectedStack);
-        List<SearchableDropdownOverlay.Option> primary = new ArrayList<>();
-        List<SearchableDropdownOverlay.Option> secondary = new ArrayList<>();
-        for (SlotTarget slot : availableSlots) {
-            boolean valid = ItemClassifier.isSlotNaturallyValid(selectedStack, slot);
-            boolean isDef = slot.equals(defaultSlot);
-            String badge = isDef ? "默认" : (valid ? "" : "非常规");
-            int accent = isDef ? VaeTheme.ACCENT_GREEN : (valid ? VaeTheme.BRASS_TEXT : VaeTheme.ACCENT_GOLD);
-            var opt = new SearchableDropdownOverlay.Option(
-                    slot.getId(), slot.getDisplayName(), "", badge, accent, slot.getId() + " " + slot.getDisplayName());
-            if (valid) primary.add(opt);
-            else secondary.add(opt);
-        }
-        dropdown.open(slotBtnRect.x(), slotBtnRect.y(), slotBtnRect.w(), slotBtnRect.h(), vWidth, vHeight,
-                false, "", primary, secondary, "其他非常规位置", activeSlot.getId(), picked -> {
-                    SlotTarget next = SlotTarget.parse(picked);
-                    if (next.equals(activeSlot)) return;
-                    changeTarget("切换位置", () -> {
-                        activeSlot = next;
-                        editorScroll = 0;
-                        reloadEditorRows();
-                    });
-                });
-    }
+    // ==================== Event Dispatch ====================
 
     @Override
     protected boolean mouseClickedScaled(double mx, double my, int button) {
         if (confirmation != null) {
             ButtonRect hit = hitButton(popupButtons, mx, my);
             if (hit != null && button == 0) {
-                Runnable accepted = confirmation.accepted();
+                Confirmation activeConf = confirmation;
                 confirmation = null;
                 popupButtons.clear();
-                if ("confirm".equals(hit.id())) accepted.run();
+                if ("save_continue".equals(hit.id()) && activeConf.saveAndContinue() != null) {
+                    activeConf.saveAndContinue().run();
+                } else if ("confirm".equals(hit.id())) {
+                    activeConf.accepted().run();
+                }
             }
             return true;
         }
         if (dropdown.isOpen()) {
             return dropdown.mouseClicked(mx, my, button);
         }
-        if (moreOpen || presetDropdownOpen) {
+        if (settingsOpen || presetDropdownOpen || scaleMenuOpen) {
             if (presetDropdownOpen && presetScrollbar.mouseClicked(mx, my, button, s -> presetScroll = s)) {
                 return true;
             }
             ButtonRect hit = hitButton(popupButtons, mx, my);
-            moreOpen = false;
+            settingsOpen = false;
             presetDropdownOpen = false;
+            scaleMenuOpen = false;
             if (hit != null && button == 0) {
                 if (hit.id().startsWith("preset:")) {
                     applyPreset(getAllPresets().get(Integer.parseInt(hit.id().substring(7))));
+                } else if (hit.id().startsWith("mult:")) {
+                    applyWholeItemMultiplier(Double.parseDouble(hit.id().substring(5)));
                 } else {
-                    handleToolbar(hit.id());
+                    handleTopAction(hit.id());
                 }
             }
             return true;
         }
+
+        // Top shell bar always handles clicks first (unless an inner dropdown is open)
+        if (!batchStudio.isDropdownOpen() && !ruleLedger.isDropdownOpen() && button == 0) {
+            ButtonRect topHit = hitButton(topButtons, mx, my);
+            if (topHit != null) {
+                if (getFocused() == itemSearchBox) setFocused(null);
+                handleTopAction(topHit.id());
+                return true;
+            }
+        }
+
+        if (workspace == Workspace.BATCH) {
+            return batchStudio.mouseClicked(mx, my, button) || super.mouseClickedScaled(mx, my, button);
+        }
+        if (workspace == Workspace.LEDGER) {
+            return ruleLedger.mouseClicked(mx, my, button) || super.mouseClickedScaled(mx, my, button);
+        }
+
+        // Workspace 1 (Editor)
         if (inlineNumberBox != null) {
             if (inlineNumberBox.isMouseOver(mx, my)) return super.mouseClickedScaled(mx, my, button);
             closeInlineBox(true);
         }
-
         if (showLibrary && libraryScrollbar.mouseClicked(mx, my, button, s -> {
             itemScroll = s;
             libraryButtons.clear();
@@ -2026,13 +2343,10 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
             return true;
         }
         if (button != 0) return super.mouseClickedScaled(mx, my, button);
-        hit = hitButton(topButtons, mx, my);
-        if (hit != null) {
-            handleToolbar(hit.id());
-            return true;
-        }
+
         hit = hitButton(bottomButtons, mx, my);
         if (hit != null) {
+            if (getFocused() == itemSearchBox) setFocused(null);
             switch (hit.id()) {
                 case "reset" -> confirmReset();
                 case "discard" -> discardDraft();
@@ -2043,15 +2357,22 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         }
         hit = hitButton(analysisButtons, mx, my);
         if (hit != null) {
-            analysis.selectTab(Integer.parseInt(hit.id().substring("analysis:".length())));
+            if (getFocused() == itemSearchBox) setFocused(null);
+            if ("toggle_inspector".equals(hit.id())) {
+                toggleInspectorPanel();
+            } else if (hit.id().startsWith("analysis:")) {
+                analysis.selectTab(Integer.parseInt(hit.id().substring("analysis:".length())));
+            }
             return true;
         }
         hit = hitButton(headerButtons, mx, my);
         if (hit != null) {
+            if (getFocused() == itemSearchBox) setFocused(null);
             handleEditor(hit.id());
             return true;
         }
         if (awaitingSave == null && showEditor && my >= editorListTop && my < editorListBottom) {
+            if (getFocused() == itemSearchBox) setFocused(null);
             for (SpellRowHitZone sz : activeSpellZones) {
                 if (!VaeDrawHelper.hit(mx, my, sz.x, sz.y, sz.w, sz.h)) continue;
                 if (dispatchSpellRowClick(sz, mx, my)) return true;
@@ -2064,42 +2385,19 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         return super.mouseClickedScaled(mx, my, button);
     }
 
-    @Nullable
-    private ButtonRect hitButton(List<ButtonRect> buttons, double mx, double my) {
-        for (ButtonRect button : buttons) {
-            if (button.hit(mx, my)) return button;
+    private void handleTopAction(String id) {
+        if (id.startsWith("ws:")) {
+            Workspace target = Workspace.valueOf(id.substring(3));
+            switchWorkspace(target);
+            return;
         }
-        return null;
-    }
-
-    private void handleToolbar(String id) {
         switch (id) {
             case "close" -> onClose();
-            case "more" -> moreOpen = true;
-            case "library" -> {
-                if (showLibrary) {
-                    if (view == View.EDITOR) libraryOpen = false;
-                    view = View.EDITOR;
-                } else {
-                    libraryOpen = true;
-                    view = View.LIBRARY;
-                }
-                computeLayout();
-            }
-            case "preview" -> {
-                if (showRightPanel) {
-                    if (view == View.EDITOR) analysisOpen = false;
-                    view = View.EDITOR;
-                } else {
-                    analysisOpen = true;
-                    view = View.ANALYSIS;
-                }
-                computeLayout();
-            }
+            case "settings" -> settingsOpen = !settingsOpen;
             case "compact" -> {
                 compactMode = !compactMode;
                 libraryOpen = !compactMode;
-                view = View.EDITOR;
+                narrowView = EditorNarrowView.EDITOR;
                 computeLayout();
             }
             case "scale" -> {
@@ -2111,29 +2409,63 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
                 advancedMode = !advancedMode;
                 analysis.ensureTabForMode(advancedMode);
             }
-            case "manager", "templates", "batch" -> {
-                if (awaitingSave != null) return;
-                if ("batch".equals(id)) minecraft.setScreen(new BatchWizardScreen(this, null));
-                else minecraft.setScreen(new RuleManagerScreen(this).openAtTab("templates".equals(id) ? 3 : 0));
-            }
             case "undo" -> requestUndo(false);
             case "redo" -> requestUndo(true);
         }
     }
 
+    private void switchWorkspace(Workspace target) {
+        if (workspace == target) return;
+        closeInlineBox(true);
+        dropdown.close();
+        batchStudio.closePopups();
+        ruleLedger.closePopups();
+        workspace = target;
+        if (workspace == Workspace.BATCH) {
+            batchStudio.onActivated();
+        } else if (workspace == Workspace.LEDGER) {
+            ruleLedger.onActivated();
+        }
+        computeLayout();
+    }
+
+    private void toggleLibraryPanel() {
+        if (showLibrary) {
+            if (narrowView == EditorNarrowView.EDITOR) libraryOpen = false;
+            narrowView = EditorNarrowView.EDITOR;
+        } else {
+            libraryOpen = true;
+            narrowView = EditorNarrowView.LIBRARY;
+        }
+        computeLayout();
+    }
+
+    private void toggleInspectorPanel() {
+        if (showRightPanel) {
+            if (narrowView == EditorNarrowView.EDITOR) inspectorOpen = false;
+            narrowView = EditorNarrowView.EDITOR;
+        } else {
+            inspectorOpen = true;
+            narrowView = EditorNarrowView.INSPECTOR;
+        }
+        computeLayout();
+    }
+
     private void requestUndo(boolean redo) {
         if (awaitingSave != null) return;
-        if (!redo && !draftUndo.isEmpty()) {
-            undoDraft();
-            return;
-        }
-        if (redo && !draftRedo.isEmpty()) {
-            redoDraft();
-            return;
-        }
-        if (draftChanges > 0) {
-            ClientRuleState.showToast("还有未保存的改动，可先点左下角「放弃改动」");
-            return;
+        if (workspace == Workspace.EDITOR) {
+            if (!redo && !draftUndo.isEmpty()) {
+                undoDraft();
+                return;
+            }
+            if (redo && !draftRedo.isEmpty()) {
+                redoDraft();
+                return;
+            }
+            if (draftChanges > 0) {
+                ClientRuleState.showToast("还有未保存草稿，可先点右下角「撤销改动」");
+                return;
+            }
         }
         if (redo ? ClientRuleState.canRedo() : ClientRuleState.canUndo()) {
             VaeNetwork.sendToServer(new UndoRedoC2SPacket(redo));
@@ -2141,6 +2473,16 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
     }
 
     private void handleLibrary(String id, int button) {
+        if ("toggle_library".equals(id)) {
+            toggleLibraryPanel();
+            return;
+        }
+        if (id.startsWith("source:")) {
+            sourceTab = SourceTab.valueOf(id.substring("source:".length()));
+            itemScroll = 0;
+            refreshBrowserEntries();
+            return;
+        }
         switch (id) {
             case "clear" -> itemSearchBox.setValue("");
             case "mod_clear" -> activeModFilter = "";
@@ -2148,29 +2490,30 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
                 if (button == 1) {
                     activeModFilter = "";
                     itemScroll = 0;
-                    refreshFilteredItems();
+                    refreshBrowserEntries();
                 } else {
                     openModDropdown();
                 }
                 return;
             }
-            case "inventory" -> onlyInventoryFilter = !onlyInventoryFilter;
             default -> {
                 if (id.startsWith("category:")) activeCategory = id.substring("category:".length());
                 if (id.startsWith("item:")) {
-                    BrowserItem item = filteredItems.get(Integer.parseInt(id.substring(5)));
+                    int idx = Integer.parseInt(id.substring(5));
+                    if (idx < 0 || idx >= browserEntries.size() || browserEntries.get(idx).item() == null) return;
+                    BrowserItem item = browserEntries.get(idx).item();
                     if (item.slot() == boundInventorySlot
                             && item.curioSlotId().equals(boundCurioSlotId)
                             && item.curioSlotIndex() == boundCurioSlotIndex
                             && ItemStack.matches(item.stack(), selectedStack)
                             && (item.preferredSlot() == null || item.preferredSlot().equals(activeSlot))) {
-                        view = View.EDITOR;
+                        narrowView = EditorNarrowView.EDITOR;
                         computeLayout();
                         return;
                     }
-                    changeTarget("切换物品", () -> {
+                    changeTarget("切换装备", () -> {
                         selectItem(item.stack(), item.slot(), item.curioSlotId(), item.curioSlotIndex(), item.preferredSlot());
-                        view = View.EDITOR;
+                        narrowView = EditorNarrowView.EDITOR;
                         computeLayout();
                     });
                     return;
@@ -2178,19 +2521,32 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
             }
         }
         itemScroll = 0;
-        refreshFilteredItems();
+        refreshBrowserEntries();
     }
 
     private void handleEditor(String id) {
-        if (awaitingSave != null && !"copy_id".equals(id)) return;
+        if (awaitingSave != null && !"copy_id".equals(id) && !"toggle_library".equals(id) && !"toggle_inspector".equals(id)) return;
+        if (id.startsWith("jump_batch:")) {
+            String batchId = id.substring("jump_batch:".length());
+            ruleLedger.focusBatchRule(batchId);
+            switchWorkspace(Workspace.LEDGER);
+            return;
+        }
         switch (id) {
+            case "toggle_library" -> toggleLibraryPanel();
+            case "toggle_inspector" -> toggleInspectorPanel();
             case "copy_id" -> {
                 minecraft.keyboardHandler.setClipboard(selectedItemId);
                 ClientRuleState.showToast("已复制 " + selectedItemId);
             }
             case "preset_menu" -> {
                 presetScroll = 0;
-                presetDropdownOpen = true;
+                presetDropdownOpen = !presetDropdownOpen;
+                scaleMenuOpen = false;
+            }
+            case "scale_menu" -> {
+                scaleMenuOpen = !scaleMenuOpen;
+                presetDropdownOpen = false;
             }
             case "slot_switch" -> openSlotDropdown();
             case "scope_global" -> changeScope(false);
@@ -2200,7 +2556,8 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
                 for (EditableAttrRow row : attrRows) {
                     if (!row.removed) existing.add(row.attributeId.toLowerCase(Locale.ROOT));
                 }
-                minecraft.setScreen(new AttributePickerModal(this, selectedStack, false, existing, this::addNewAttributeRow));
+                minecraft.setScreen(new AttributePickerModal(this, selectedStack, false, existing,
+                        this::addNewAttributeRow, this::removeSessionAddedAttributeRow));
             }
             case "group:nbt" -> {
                 nbtCollapsed = !nbtCollapsed;
@@ -2256,7 +2613,6 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
                 }
             }
             default -> {
-                if (id.startsWith("mult:")) applyWholeItemMultiplier(Double.parseDouble(id.substring(5)));
                 if (id.startsWith("group:")) {
                     AttributeCategory group = AttributeCategory.valueOf(id.substring(6));
                     if (!collapsedGroups.remove(group)) collapsedGroups.add(group);
@@ -2275,7 +2631,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
                 if (e.spellId != null) existing.add(e.spellId.toLowerCase(Locale.ROOT));
             }
         }
-        minecraft.setScreen(new SpellPickerModal(this, existing, !isScroll, this::addBoundSpell));
+        minecraft.setScreen(new SpellPickerModal(this, existing, !isScroll, this::addBoundSpell, this::removeSessionAddedSpell));
     }
 
     private void addBoundSpell(SpellInfo sp, int level) {
@@ -2317,6 +2673,23 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         updateDraft();
     }
 
+    private void removeSessionAddedSpell(String spellId) {
+        if (spellDraft == null || spellId == null) return;
+        for (int i = 0; i < spellDraft.spells.size(); i++) {
+            if (spellId.equalsIgnoreCase(spellDraft.spells.get(i).spellId)) {
+                pushDraftUndo();
+                spellDraft.spells.remove(i);
+                for (int j = 0; j < spellDraft.spells.size(); j++) spellDraft.spells.get(j).index = j;
+                if (spellDraft.spells.isEmpty() && !IronsSpellbooksBridge.isInnateSpellItem(selectedStack.getItem())) {
+                    spellDraft.present = false;
+                }
+                spellDraft.modified = true;
+                updateDraft();
+                return;
+            }
+        }
+    }
+
     private void replaceBoundSpell(int index, SpellInfo sp, int level) {
         if (spellDraft == null || sp == null || index < 0 || index >= spellDraft.spells.size()) return;
         pushDraftUndo();
@@ -2335,9 +2708,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         if (VaeDrawHelper.hit(mx, my, z.delX, cy, z.delW, ROW_CONTROL_H)) {
             pushDraftUndo();
             spellDraft.spells.remove(z.index);
-            for (int i = 0; i < spellDraft.spells.size(); i++) {
-                spellDraft.spells.get(i).index = i;
-            }
+            for (int i = 0; i < spellDraft.spells.size(); i++) spellDraft.spells.get(i).index = i;
             if (spellDraft.spells.isEmpty() && !IronsSpellbooksBridge.isInnateSpellItem(selectedStack.getItem())) {
                 spellDraft.present = false;
             }
@@ -2399,16 +2770,30 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
             return;
         }
         setFocused(null);
-        confirmation = new Confirmation(title, "还有 " + draftChanges + " 项修改未保存，确定直接放弃吗？",
-                "放弃改动", "继续编辑", change);
+        confirmation = new Confirmation(
+                title,
+                "当前装备还有 " + draftChanges + " 项未保存修改，要先保存再继续吗？",
+                "放弃改动",
+                "留在当前",
+                change,
+                () -> {
+                    pendingAfterSave = change;
+                    saveChanges();
+                }
+        );
     }
 
     private void confirmReset() {
         setFocused(null);
-        confirmation = new Confirmation("还原默认属性",
-                instanceMode ? "将还原手中这件物品的所有修改，确定继续吗？"
-                        : "将清除 " + selectedStack.getHoverName().getString() + " 的单品修改并恢复原版数值（批量规则不受影响），确定继续吗？",
-                "确认还原", "取消", this::resetCurrentItem);
+        confirmation = new Confirmation(
+                "恢复原版默认属性",
+                instanceMode ? "将清除手中这件物品的所有单件修改并恢复原貌，确定继续吗？"
+                        : "将清除 " + selectedStack.getHoverName().getString() + " 的单品规则并恢复原版数值（批量规则不受影响），确定继续吗？",
+                "确认恢复",
+                "取消",
+                this::resetCurrentItem,
+                null
+        );
     }
 
     private boolean dispatchAttrRowClick(RowHitZone z, double mx, double my) {
@@ -2571,6 +2956,19 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         AttributeRecommender.recordRecent(sem.attributeId());
     }
 
+    private void removeSessionAddedAttributeRow(AttributeSemantic sem) {
+        if (sem == null) return;
+        for (int i = 0; i < attrRows.size(); i++) {
+            EditableAttrRow r = attrRows.get(i);
+            if (!r.isBaseline && r.attributeId.equalsIgnoreCase(sem.attributeId())) {
+                pushDraftUndo();
+                attrRows.remove(i);
+                updateDraft();
+                return;
+            }
+        }
+    }
+
     private void openInlineBox(int encodedIdx, int x, int y, int w, int h, String initial) {
         if (y + h > editorListBottom) return;
         closeInlineBox(true);
@@ -2581,6 +2979,82 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         inlineNumberBox.setHighlightPos(0);
         addRenderableWidget(inlineNumberBox);
         setFocused(inlineNumberBox);
+    }
+
+    private void openInlineBoxForEncodedIndex(int encodedIdx) {
+        for (RowHitZone z : activeRowZones) {
+            int zEncoded = z.isNbt ? -(z.index + 2) : z.index;
+            if (zEncoded != encodedIdx) continue;
+            int ctrlY = z.y + ROW_CONTROLS_Y;
+            if (z.isNbt) {
+                EditableNbtRow nr = nbtRows.get(z.index);
+                if (nr.def.valueType() != NbtPropertyDef.ValueType.BOOLEAN) {
+                    openInlineBox(encodedIdx, z.valX, ctrlY, z.valW, ROW_CONTROL_H, AttributeSemantic.formatCompact(nr.numValue));
+                }
+            } else {
+                EditableAttrRow row = attrRows.get(z.index);
+                if (!row.removed) {
+                    openInlineBox(encodedIdx, z.valX, ctrlY, z.valW, ROW_CONTROL_H, formatRawInputNumber(row));
+                }
+            }
+            return;
+        }
+    }
+
+    private void jumpInlineBox(int direction) {
+        List<Integer> editableEncoded = new ArrayList<>();
+        for (EditorLine line : editorLines) {
+            if (line.type() == LineType.ATTR_ROW && !attrRows.get(line.index()).removed) {
+                editableEncoded.add(line.index());
+            } else if (line.type() == LineType.NBT_ROW && nbtRows.get(line.index()).def.valueType() != NbtPropertyDef.ValueType.BOOLEAN) {
+                editableEncoded.add(-(line.index() + 2));
+            }
+        }
+        if (editableEncoded.isEmpty()) return;
+        int curPos = editableEncoded.indexOf(inlineRowIndex);
+        closeInlineBox(true);
+        if (curPos < 0) return;
+        int nextPos = (curPos + direction + editableEncoded.size()) % editableEncoded.size();
+        int targetEncoded = editableEncoded.get(nextPos);
+
+        // Scroll target row into view if needed, then open on next render frame
+        for (int i = 0; i < editorLines.size(); i++) {
+            EditorLine l = editorLines.get(i);
+            int enc = l.type() == LineType.ATTR_ROW ? l.index() : l.type() == LineType.NBT_ROW ? -(l.index() + 2) : Integer.MIN_VALUE;
+            if (enc == targetEncoded) {
+                if (i < editorScroll) editorScroll = i;
+                else if (i > editorScroll + 3) editorScroll = Math.max(0, i - 2);
+                break;
+            }
+        }
+        pendingInlineOpenIdx = targetEncoded;
+    }
+
+    private void stepInlineBoxValue(int dir) {
+        if (inlineNumberBox == null) return;
+        double mult = hasShiftDown() ? 5.0 : hasControlDown() ? 0.2 : 1.0;
+        if (inlineRowIndex >= 0 && inlineRowIndex < attrRows.size()) {
+            EditableAttrRow row = attrRows.get(inlineRowIndex);
+            double parsed = VaeDrawHelper.parseNumericExpression(inlineNumberBox.getValue(), Double.NaN);
+            if (!Double.isFinite(parsed)) return;
+            boolean pct = row.semantic.showsAsPercent(row.operation)
+                    && !(row.semantic.playerBaseOffset() != 0.0 && row.operation == AttributeOperationMode.ADDITION);
+            double stepDisp = pct ? row.semantic.toDisplayValue(row.semantic.defaultStep(), row.operation) * mult
+                    : row.semantic.defaultStep() * mult;
+            double nextDisp = Math.round((parsed + dir * stepDisp) * 1000.0) / 1000.0;
+            inlineNumberBox.setValue(AttributeSemantic.formatCompact(nextDisp));
+        } else if (inlineRowIndex <= -2) {
+            int nIdx = -(inlineRowIndex + 2);
+            if (nIdx >= 0 && nIdx < nbtRows.size()) {
+                EditableNbtRow nr = nbtRows.get(nIdx);
+                double parsed = VaeDrawHelper.parseNumericExpression(inlineNumberBox.getValue(), Double.NaN);
+                if (!Double.isFinite(parsed)) return;
+                double step = nr.def.step() * mult;
+                double next = Mth.clamp(parsed + dir * step, nr.def.min(), nr.def.max());
+                if (nr.def.valueType() == NbtPropertyDef.ValueType.INT) next = Math.round(next);
+                inlineNumberBox.setValue(AttributeSemantic.formatCompact(next));
+            }
+        }
     }
 
     private void closeInlineBox(boolean commit) {
@@ -2632,6 +3106,9 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
     @Override
     protected boolean mouseDraggedScaled(double mx, double my, int button, double dx, double dy) {
         if (dropdown.isOpen() && dropdown.mouseDragged(my)) return true;
+        if (workspace == Workspace.BATCH) return batchStudio.mouseDragged(mx, my, button, dx, dy) || super.mouseDraggedScaled(mx, my, button, dx, dy);
+        if (workspace == Workspace.LEDGER) return ruleLedger.mouseDragged(mx, my, button, dx, dy) || super.mouseDraggedScaled(mx, my, button, dx, dy);
+
         if (presetDropdownOpen && presetScrollbar.mouseDragged(my, s -> presetScroll = s)) return true;
         if (libraryScrollbar.mouseDragged(my, s -> {
             itemScroll = s;
@@ -2657,6 +3134,8 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
     @Override
     protected boolean mouseReleasedScaled(double mx, double my, int button) {
         dropdown.mouseReleased();
+        batchStudio.mouseReleased();
+        ruleLedger.mouseReleased();
         presetScrollbar.mouseReleased();
         libraryScrollbar.mouseReleased();
         editorScrollbar.mouseReleased();
@@ -2668,19 +3147,19 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
 
     private void updateRowFromSlider(EditableAttrRow row, double mx, int slX, int slW) {
         double ratio = Math.max(0.0, Math.min(1.0, (mx - slX) / Math.max(1.0, slW)));
-        double val = row.semantic.softMin() + ratio * (row.semantic.softMax() - row.semantic.softMin());
-        double step = Math.max(0.01, row.semantic.defaultStep());
-        val = Math.round(val / step) * step;
-        row.currentValue = Math.round(val * 1000.0) / 1000.0;
-        row.modifiedByUser = true;
+        double val = CalibrationSliderMath.ratioToValue(ratio, row.semantic.softMin(), row.semantic.softMax(),
+                row.semantic.defaultStep(), row.baselineDisplayValue, row.isBaseline);
+        row.currentValue = val;
+        row.modifiedByUser = !row.isBaseline || Math.abs(val - row.baselineDisplayValue) > 0.0001 || row.fromBatchOnly;
         updateDraft();
     }
 
     private void updateNbtFromSlider(EditableNbtRow nr, double mx, int slX, int slW) {
         double ratio = Math.max(0.0, Math.min(1.0, (mx - slX) / Math.max(1.0, slW)));
-        double val = nr.def.min() + ratio * (nr.def.max() - nr.def.min());
+        double val = CalibrationSliderMath.ratioToValue(ratio, nr.def.min(), nr.def.max(),
+                nr.def.step(), nr.origNum, true);
         nr.numValue = nr.def.valueType() == NbtPropertyDef.ValueType.INT ? Math.round(val) : Math.round(val * 10.0) / 10.0;
-        nr.modified = true;
+        nr.modified = Math.abs(nr.numValue - nr.origNum) > 0.0001;
         updateDraft();
     }
 
@@ -2689,11 +3168,14 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         int dir = (int) -Math.signum(delta);
         if (confirmation != null) return true;
         if (dropdown.isOpen()) return dropdown.mouseScrolled(mx, my, delta);
+        if (workspace == Workspace.BATCH) return batchStudio.mouseScrolled(mx, my, delta) || super.mouseScrolledScaled(mx, my, delta);
+        if (workspace == Workspace.LEDGER) return ruleLedger.mouseScrolled(mx, my, delta) || super.mouseScrolledScaled(mx, my, delta);
+
         if (presetDropdownOpen) {
             presetScroll = Math.max(0, presetScroll + dir);
             return true;
         }
-        if (moreOpen) return true;
+        if (settingsOpen || scaleMenuOpen) return true;
         if (showLibrary && VaeDrawHelper.hit(mx, my, leftX, bodyY, leftW, bodyH)) {
             itemScroll = Math.max(0, itemScroll + dir * 2);
             libraryButtons.clear();
@@ -2723,22 +3205,63 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         if (dropdown.isOpen()) {
             return dropdown.keyPressed(keyCode, scanCode, modifiers);
         }
-        if (keyCode == GLFW.GLFW_KEY_ESCAPE && (moreOpen || presetDropdownOpen || view != View.EDITOR)) {
-            moreOpen = false;
+        if (keyCode == GLFW.GLFW_KEY_ESCAPE && (settingsOpen || presetDropdownOpen || scaleMenuOpen)) {
+            settingsOpen = false;
             presetDropdownOpen = false;
-            if (view != View.EDITOR) {
-                view = View.EDITOR;
-                computeLayout();
+            scaleMenuOpen = false;
+            return true;
+        }
+        if (workspace == Workspace.BATCH) {
+            if (batchStudio.keyPressed(keyCode, scanCode, modifiers)) return true;
+            if (hasControlDown() && keyCode == GLFW.GLFW_KEY_Z) {
+                requestUndo(false);
+                return true;
             }
+            if (hasControlDown() && keyCode == GLFW.GLFW_KEY_Y) {
+                requestUndo(true);
+                return true;
+            }
+            return super.keyPressed(keyCode, scanCode, modifiers);
+        }
+        if (workspace == Workspace.LEDGER) {
+            if (ruleLedger.keyPressed(keyCode, scanCode, modifiers)) return true;
+            if (hasControlDown() && keyCode == GLFW.GLFW_KEY_Z) {
+                requestUndo(false);
+                return true;
+            }
+            if (hasControlDown() && keyCode == GLFW.GLFW_KEY_Y) {
+                requestUndo(true);
+                return true;
+            }
+            return super.keyPressed(keyCode, scanCode, modifiers);
+        }
+
+        if (keyCode == GLFW.GLFW_KEY_ESCAPE && narrowView != EditorNarrowView.EDITOR) {
+            narrowView = EditorNarrowView.EDITOR;
+            computeLayout();
             return true;
         }
-        if (inlineNumberBox != null && (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER)) {
-            closeInlineBox(true);
-            return true;
-        }
-        if (inlineNumberBox != null && keyCode == GLFW.GLFW_KEY_ESCAPE) {
-            closeInlineBox(false);
-            return true;
+        if (inlineNumberBox != null) {
+            if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
+                closeInlineBox(true);
+                return true;
+            }
+            if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+                closeInlineBox(false);
+                return true;
+            }
+            if (keyCode == GLFW.GLFW_KEY_TAB) {
+                jumpInlineBox(hasShiftDown() ? -1 : 1);
+                return true;
+            }
+            if (keyCode == GLFW.GLFW_KEY_UP) {
+                stepInlineBoxValue(1);
+                return true;
+            }
+            if (keyCode == GLFW.GLFW_KEY_DOWN) {
+                stepInlineBoxValue(-1);
+                return true;
+            }
         }
         if (hasControlDown() && keyCode == GLFW.GLFW_KEY_Z && inlineNumberBox == null && getFocused() != itemSearchBox) {
             requestUndo(false);
@@ -2758,7 +3281,120 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
     @Override
     public boolean charTyped(char codePoint, int modifiers) {
         if (dropdown.isOpen()) return dropdown.charTyped(codePoint, modifiers);
-        return confirmation != null || moreOpen || presetDropdownOpen || super.charTyped(codePoint, modifiers);
+        if (confirmation != null || settingsOpen || presetDropdownOpen || scaleMenuOpen) return true;
+        if (workspace == Workspace.BATCH) return batchStudio.charTyped(codePoint, modifiers) || super.charTyped(codePoint, modifiers);
+        if (workspace == Workspace.LEDGER) return ruleLedger.charTyped(codePoint, modifiers) || super.charTyped(codePoint, modifiers);
+        return super.charTyped(codePoint, modifiers);
+    }
+
+    // ==================== Embedded Host Callbacks ====================
+
+    @Override
+    public Screen asScreen() {
+        return this;
+    }
+
+    @Override
+    public int screenWidth() {
+        return vWidth;
+    }
+
+    @Override
+    public int screenHeight() {
+        return vHeight;
+    }
+
+    @Override
+    public void onBatchSubmitted(String ruleId, boolean wasEditing) {
+        ruleLedger.focusBatchRule(ruleId);
+        switchWorkspace(Workspace.LEDGER);
+    }
+
+    @Override
+    public void onCancelEdit() {
+        switchWorkspace(Workspace.LEDGER);
+    }
+
+    @Override
+    public void openBatchForNew() {
+        batchStudio.resetDraft(null);
+        switchWorkspace(Workspace.BATCH);
+    }
+
+    @Override
+    public void openBatchForEdit(BatchRule rule) {
+        batchStudio.resetDraft(rule);
+        switchWorkspace(Workspace.BATCH);
+    }
+
+    @Override
+    public void openItemInEditor(Item item) {
+        if (item == null) return;
+        if (item == selectedStack.getItem() && !instanceMode) {
+            switchWorkspace(Workspace.EDITOR);
+            return;
+        }
+        ItemStack stack = new ItemStack(item);
+        changeTarget("切换编辑物品", () -> {
+            selectItem(stack, -999, "", -1, null);
+            switchWorkspace(Workspace.EDITOR);
+        });
+    }
+
+    @Override
+    @Nullable
+    public String currentEditorItemName() {
+        return selectedStack.isEmpty() ? null : selectedStack.getHoverName().getString();
+    }
+
+    @Override
+    public void applyPresetToCurrentItem(RulePreset preset) {
+        switchWorkspace(Workspace.EDITOR);
+        applyPreset(preset);
+    }
+
+    // ==================== Formatting & Helpers ====================
+
+    private String buildAttrDiffText(EditableAttrRow row) {
+        if (row.removed) {
+            return formatValueForSemantic(row.semantic, row.baselineDisplayValue, row.operation, false);
+        }
+        if (row.isPureAddition || !row.isBaseline) {
+            return formatRowDisplay(row);
+        }
+        double diff = row.currentValue - row.baselineDisplayValue;
+        if (!row.modifiedByUser && Math.abs(diff) < 0.0001) {
+            return formatRowDisplay(row);
+        }
+        String baseStr = formatValueForSemantic(row.semantic, row.baselineDisplayValue, row.operation, false);
+        String curStr = formatRowDisplay(row);
+        if (Math.abs(diff) < 0.0001) return curStr;
+        String deltaStr;
+        if (row.semantic.playerBaseOffset() != 0.0 && row.operation == AttributeOperationMode.ADDITION) {
+            deltaStr = (diff > 0 ? "+" : "") + AttributeSemantic.formatCompact(diff);
+        } else {
+            deltaStr = row.semantic.formatValue(diff, row.operation, true);
+        }
+        return baseStr + " → " + curStr + " (" + deltaStr + ")";
+    }
+
+    private int buildAttrDiffColor(EditableAttrRow row) {
+        if (row.removed) return VaeTheme.TEXT_MUTED;
+        if (row.isPureAddition) {
+            boolean good = row.semantic.higherIsBetter() ? row.currentValue >= 0 : row.currentValue <= 0;
+            return good ? VaeTheme.ACCENT_GREEN : VaeTheme.ACCENT_RED;
+        }
+        double diff = row.currentValue - row.baselineDisplayValue;
+        if (Math.abs(diff) < 0.0001) return VaeTheme.TEXT_MUTED;
+        boolean good = row.semantic.higherIsBetter() ? diff > 0 : diff < 0;
+        return good ? VaeTheme.ACCENT_GREEN : VaeTheme.ACCENT_RED;
+    }
+
+    private static String formatValueForSemantic(AttributeSemantic sem, double value, AttributeOperationMode op, boolean signed) {
+        if (sem.playerBaseOffset() != 0.0 && op == AttributeOperationMode.ADDITION) {
+            return AttributeSemantic.formatCompact(value);
+        }
+        return sem.formatValue(value, op, signed);
     }
 
     private String formatRowDisplay(EditableAttrRow row) {
@@ -2778,6 +3414,94 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         return AttributeSemantic.formatCompact(row.currentValue);
     }
 
+    private void iconRowButton(GuiGraphics gg, int x, int y, int w, VaeIcon icon, VaeDrawHelper.ButtonTone tone, int fg,
+                               int mx, int my, List<String> tip, String help) {
+        boolean hovered = VaeDrawHelper.hit(mx, my, x, y, w, ROW_CONTROL_H);
+        boolean enabled = fg != VaeTheme.TEXT_DISABLED;
+        VaeDrawHelper.drawIconButton(gg, x, y, w, ROW_CONTROL_H, icon, 10, tone, fg, hovered, enabled);
+        if (hovered && help != null && !help.isBlank()) tip.add(help);
+    }
+
+    private void rowButton(GuiGraphics gg, int x, int y, int w, String label, int color, int mx, int my) {
+        boolean hovered = VaeDrawHelper.hit(mx, my, x, y, w, ROW_CONTROL_H);
+        if ("+".equals(label) || "−".equals(label)) {
+            VaeDrawHelper.drawIconButton(gg, x, y, w, ROW_CONTROL_H,
+                    "+".equals(label) ? VaeIcon.ADD : VaeIcon.MINUS, 9,
+                    VaeDrawHelper.ButtonTone.STONE, color, hovered, true);
+            return;
+        }
+        VaeDrawHelper.drawButton(gg, x, y, w, ROW_CONTROL_H, label,
+                VaeDrawHelper.ButtonTone.STONE, color, hovered, true);
+    }
+
+    private void action(GuiGraphics gg, List<ButtonRect> hits, String id, int x, int y, int w, int h,
+                        String label, @Nullable VaeIcon icon, VaeDrawHelper.ButtonTone tone, int color, boolean enabled,
+                        int mx, int my, List<String> tip, @Nullable String help) {
+        ButtonRect button = new ButtonRect(id, x, y, w, h);
+        boolean hovered = button.hit(mx, my);
+        if (enabled) hits.add(button);
+        if (hovered && help != null && !help.isBlank()) tip.add(help);
+        if (icon == null) {
+            VaeDrawHelper.drawButton(gg, x, y, w, h, label, tone, color, hovered, enabled);
+        } else if (label.isEmpty()) {
+            VaeDrawHelper.drawIconButton(gg, x, y, w, h, icon, 11, tone, color, hovered, enabled);
+        } else {
+            VaeDrawHelper.drawIconLabelButton(gg, x, y, w, h, icon, label, tone, color, hovered, enabled);
+        }
+    }
+
+    @Nullable
+    private ButtonRect hitButton(List<ButtonRect> buttons, double mx, double my) {
+        for (ButtonRect button : buttons) {
+            if (button.hit(mx, my)) return button;
+        }
+        return null;
+    }
+
+    private List<RulePreset> getAllPresets() {
+        List<RulePreset> all = new ArrayList<>(VaeRuleSet.getBuiltInPresets());
+        all.addAll(RuleEngine.getInstance().getRuleSet().customPresets);
+        return all;
+    }
+
+    private void openModDropdown() {
+        if (modBtnRect == null) return;
+        List<SearchableDropdownOverlay.Option> options = VaeModMeta.buildModOptions(modItemCounts, "全部模组", true);
+        dropdown.open(modBtnRect.x(), modBtnRect.y(), modBtnRect.w(), modBtnRect.h(), vWidth, vHeight,
+                true, "搜索模组…", options, List.of(), "", activeModFilter, picked -> {
+                    activeModFilter = picked;
+                    itemScroll = 0;
+                    refreshBrowserEntries();
+                });
+    }
+
+    private void openSlotDropdown() {
+        if (slotBtnRect == null) return;
+        SlotTarget defaultSlot = ItemClassifier.resolveDefaultSlot(selectedStack);
+        List<SearchableDropdownOverlay.Option> primary = new ArrayList<>();
+        List<SearchableDropdownOverlay.Option> secondary = new ArrayList<>();
+        for (SlotTarget slot : availableSlots) {
+            boolean valid = ItemClassifier.isSlotNaturallyValid(selectedStack, slot);
+            boolean isDef = slot.equals(defaultSlot);
+            String badge = isDef ? "默认" : (valid ? "" : "非常规");
+            int accent = isDef ? VaeTheme.ACCENT_GREEN : (valid ? VaeTheme.BRASS_TEXT : VaeTheme.ACCENT_GOLD);
+            var opt = new SearchableDropdownOverlay.Option(
+                    slot.getId(), slot.getDisplayName(), "", badge, accent, slot.getId() + " " + slot.getDisplayName());
+            if (valid) primary.add(opt);
+            else secondary.add(opt);
+        }
+        dropdown.open(slotBtnRect.x(), slotBtnRect.y(), slotBtnRect.w(), slotBtnRect.h(), vWidth, vHeight,
+                false, "", primary, secondary, "其他非常规位置", activeSlot.getId(), picked -> {
+                    SlotTarget next = SlotTarget.parse(picked);
+                    if (next.equals(activeSlot)) return;
+                    changeTarget("切换生效槽位", () -> {
+                        activeSlot = next;
+                        editorScroll = 0;
+                        reloadEditorRows();
+                    });
+                });
+    }
+
     @Override
     public void onClose() {
         closeInlineBox(true);
@@ -2790,6 +3514,18 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
     @Override
     public boolean isPauseScreen() {
         return false;
+    }
+
+    private enum Workspace { EDITOR, BATCH, LEDGER }
+
+    private enum SourceTab { MY_GEAR, ALL_ITEMS, MODIFIED }
+
+    private enum EditorNarrowView { EDITOR, LIBRARY, INSPECTOR }
+
+    private enum LineType {
+        ATTR_GROUP, ATTR_ROW,
+        SPELL_HEADER, SPELL_CONTROLS, SPELL_ROW, SPELL_EMPTY,
+        NBT_GROUP, NBT_ROW
     }
 
     private record ButtonRect(String id, int x, int y, int w, int h) {
@@ -2808,18 +3544,25 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
                                    int replaceX, int replaceW, int delX, int delW) {
     }
 
-    private enum View { EDITOR, LIBRARY, ANALYSIS }
-
-    private enum LineType {
-        ATTR_GROUP, ATTR_ROW,
-        SPELL_HEADER, SPELL_CONTROLS, SPELL_ROW, SPELL_EMPTY,
-        NBT_GROUP, NBT_ROW
-    }
-
     private record BrowserItem(ItemStack stack, int slot, String curioSlotId, int curioSlotIndex,
                                @Nullable SlotTarget preferredSlot, String badge) {}
 
-    private record Confirmation(String title, String message, String acceptLabel, String cancelLabel, Runnable accepted) {}
+    private record BrowserEntry(@Nullable String headerLabel, @Nullable BrowserItem item) {
+        static BrowserEntry header(String label) {
+            return new BrowserEntry(label, null);
+        }
+
+        static BrowserEntry item(BrowserItem item) {
+            return new BrowserEntry(null, item);
+        }
+
+        int height() {
+            return headerLabel != null ? SECTION_ROW : ITEM_ROW;
+        }
+    }
+
+    private record Confirmation(String title, String message, String acceptLabel, String cancelLabel,
+                                Runnable accepted, @Nullable Runnable saveAndContinue) {}
 
     private record RowState(double value, AttributeOperationMode operation, boolean modified, boolean flag) {}
 
@@ -2918,6 +3661,8 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
         double currentValue;
         AttributeOperationMode operation = AttributeOperationMode.ADDITION;
         List<String> traces = List.of();
+        @Nullable
+        String governingBatchId;
 
         EditableAttrRow copy() {
             EditableAttrRow c = new EditableAttrRow();
@@ -2932,6 +3677,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen {
             c.currentValue = currentValue;
             c.operation = operation;
             c.traces = traces;
+            c.governingBatchId = governingBatchId;
             return c;
         }
     }

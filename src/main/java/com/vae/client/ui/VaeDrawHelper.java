@@ -474,18 +474,132 @@ public final class VaeDrawHelper {
         gg.fill(x, y + 4, x + width, y + 5, color);
     }
 
+    /**
+     * Top-level workspace tab anchored directly into the window body:
+     * active tab sits flush on BG_WINDOW with a forged-brass top crest;
+     * inactive tabs recede quietly into BG_HEADER.
+     */
+    static void drawWorkspaceTab(GuiGraphics gg, int x, int y, int w, int h, @Nullable VaeIcon icon,
+                                 String label, @Nullable String badge, boolean active, boolean hovered) {
+        if (w <= 4 || h <= 4) return;
+        if (active) {
+            gg.fill(x, y, x + w, y + h, VaeTheme.BG_WINDOW);
+            // Outer dark side seams + bright forged-brass top crest
+            gg.fill(x, y, x + w, y + 2, VaeTheme.BRASS_FILL);
+            gg.fill(x, y, x + w, y + 1, VaeTheme.BRASS_LIGHT);
+            gg.fill(x, y, x + 1, y + h, VaeTheme.DIVIDER_DARK);
+            gg.fill(x + w - 1, y, x + w, y + h, VaeTheme.DIVIDER_DARK);
+            gg.fill(x + 1, y + 2, x + 2, y + h, VaeTheme.BEVEL_LIGHT);
+        } else if (hovered) {
+            gg.fill(x, y + 2, x + w, y + h - 2, VaeTheme.BG_ROW_HOVER);
+            gg.fill(x, y + 2, x + w, y + 3, VaeTheme.BEVEL_LIGHT);
+        }
+
+        int fg = active ? VaeTheme.TEXT_PRIMARY : (hovered ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_MUTED);
+        int iconCol = active ? VaeTheme.BRASS_TEXT : (hovered ? VaeTheme.TEXT_SECONDARY : VaeTheme.TEXT_MUTED);
+        float iconSz = 10f;
+        float iconW = icon != null ? icon.visualWidth(iconSz) + 4f : 0f;
+        int badgeW = (badge != null && !badge.isEmpty()) ? textWidth(badge) + 9 : 0;
+        String trimmed = trim(label, Math.max(8, (int) Math.floor(w - iconW - badgeW - 10)));
+        int tw = textWidth(trimmed);
+        float totalW = iconW + tw + (badgeW > 0 ? 4 + badgeW - 3 : 0);
+        float startX = x + Math.max(5f, (w - totalW) * 0.5f);
+        float cy = y + h * 0.5f + (active ? 0.5f : 1f);
+        if (icon != null) {
+            float vw = icon.visualWidth(iconSz);
+            icon.drawCentered(gg, startX + vw * 0.5f, cy, iconSz, iconCol);
+            startX += vw + 4f;
+        }
+        drawShadowText(gg, trimmed, startX, centeredTextY(y + (active ? 1 : 2), h - 2), fg);
+        if (badge != null && !badge.isEmpty()) {
+            int bx = (int) Math.ceil(startX + tw + 4);
+            int bw = textWidth(badge) + 6;
+            int by = y + (h - 11) / 2 + (active ? 0 : 1);
+            if (bx + bw <= x + w - 3) {
+                gg.fill(bx, by, bx + bw, by + 11, active ? VaeTheme.BRASS_SELECTED : VaeTheme.BG_WELL);
+                drawText(gg, badge, bx + 3, by + 0.5f, active ? VaeTheme.BRASS_TEXT : VaeTheme.TEXT_MUTED);
+            }
+        }
+    }
+
+    /** Recessed segmented switch frame; pair with drawSegmentItem for crisp mutual-exclusion toggles. */
+    static void drawSegmentedWell(GuiGraphics gg, int x, int y, int w, int h) {
+        drawRecessedWell(gg, x, y, w, h, VaeTheme.BG_INPUT, false);
+    }
+
+    static void drawSegmentItem(GuiGraphics gg, int x, int y, int w, int h, @Nullable VaeIcon icon, String label,
+                                boolean selected, ButtonTone activeTone, boolean hovered, boolean enabled) {
+        if (w <= 2 || h <= 2) return;
+        if (selected) {
+            drawButtonSurface(gg, x, y, w, h, activeTone, hovered && enabled, enabled);
+        } else if (hovered && enabled) {
+            gg.fill(x, y, x + w, y + h, VaeTheme.BG_ROW_HOVER);
+        }
+        int fg = !enabled ? VaeTheme.TEXT_DISABLED
+                : selected ? (activeTone == ButtonTone.BRASS ? VaeTheme.TEXT_DARK : VaeTheme.TEXT_PRIMARY)
+                : (hovered ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_MUTED);
+        if (icon == null) {
+            String trimmed = trim(label, Math.max(4, w - 4));
+            int tw = textWidth(trimmed);
+            drawShadowText(gg, trimmed, x + (w - tw) * 0.5f, centeredTextY(y, h), fg);
+        } else {
+            float iconSize = Math.min(10f, Math.max(7.5f, h - 6f));
+            float visW = icon.visualWidth(iconSize);
+            float gap = 3f;
+            String trimmed = label.isEmpty() ? "" : trim(label, Math.max(4, (int) Math.floor(w - visW - gap - 6)));
+            int tw = trimmed.isEmpty() ? 0 : textWidth(trimmed);
+            float totalW = visW + (tw > 0 ? gap + tw : 0);
+            float startX = x + Math.max(2f, (w - totalW) * 0.5f);
+            icon.drawCentered(gg, startX + visW * 0.5f, y + h * 0.5f, iconSize, fg);
+            if (tw > 0) {
+                drawShadowText(gg, trimmed, startX + visW + gap, centeredTextY(y, h), fg);
+            }
+        }
+    }
+
     /** Carved stone groove slider with forged-brass fill and chunky 3D pixel handle. */
     public static void drawSlider(GuiGraphics gg, int x, int y, int w, int h, double ratio, int fillColor, boolean warn) {
+        drawCalibrationSlider(gg, x, y, w, h, ratio, -1.0, false, fillColor, warn);
+    }
+
+    /**
+     * Anvil calibration slider: recessed stone groove, optional vanilla baseline anchor notch,
+     * directional delta highlight relative to baseline, and tactile 3D beveled thumb.
+     */
+    public static void drawCalibrationSlider(GuiGraphics gg, int x, int y, int w, int h,
+                                             double ratio, double anchorRatio, boolean showAnchor,
+                                             int fillColor, boolean warn) {
         if (w < 14) return;
         double clamped = Math.max(0.0, Math.min(1.0, ratio));
         int midY = y + h / 2;
         drawRecessedWell(gg, x, midY - 2, w, 5, VaeTheme.BG_INPUT, false);
         int fillW = (int) Math.round(clamped * (w - 2));
         int col = warn ? VaeTheme.ACCENT_GOLD : fillColor;
-        if (fillW > 0) {
+
+        if (showAnchor && anchorRatio >= 0.0 && anchorRatio <= 1.0) {
+            int anchorPx = x + 1 + (int) Math.round(anchorRatio * (w - 2));
+            int curPx = x + 1 + fillW;
+            // Subtle neutral fill up to baseline
+            if (anchorPx > x + 1) {
+                gg.fill(x + 1, midY - 1, anchorPx, midY + 2, VaeTheme.BEVEL_LIGHT);
+            }
+            // Highlight delta segment from baseline to current
+            int lo = Math.min(anchorPx, curPx);
+            int hi = Math.max(anchorPx, curPx);
+            if (hi > lo) {
+                gg.fill(lo, midY - 1, hi, midY + 2, col);
+                gg.fill(lo, midY - 1, hi, midY, brighten(col, 28));
+            }
+            // Crisp vanilla baseline anchor tick extending 2px above & below the groove
+            int tickX = Math.max(x + 2, Math.min(x + w - 3, anchorPx));
+            gg.fill(tickX, midY - 4, tickX + 1, midY + 5, VaeTheme.TEXT_SECONDARY);
+            gg.fill(tickX - 1, midY - 4, tickX, midY - 3, VaeTheme.BORDER_OUTER);
+            gg.fill(tickX + 1, midY - 4, tickX + 2, midY - 3, VaeTheme.BORDER_OUTER);
+        } else if (fillW > 0) {
             gg.fill(x + 1, midY - 1, x + 1 + fillW, midY + 2, col);
             gg.fill(x + 1, midY - 1, x + 1 + fillW, midY, brighten(col, 28));
         }
+
         int knobW = 7;
         int knobH = 11;
         int knobX = x + (int) Math.round(clamped * (w - knobW));
