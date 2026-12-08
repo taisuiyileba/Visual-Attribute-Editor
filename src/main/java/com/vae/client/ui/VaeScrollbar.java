@@ -52,10 +52,6 @@ final class VaeScrollbar {
         gg.fill(x + BAR_WIDTH - 2, thumbY + 1, x + BAR_WIDTH - 1, thumbY + thumbH - 1, dark);
     }
 
-    boolean isDragging() {
-        return dragging;
-    }
-
     boolean hit(double mx, double my) {
         return active && mx >= x - 3 && mx <= x + BAR_WIDTH + 3 && my >= y && my <= y + h;
     }

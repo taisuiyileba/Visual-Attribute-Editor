@@ -557,11 +557,6 @@ public final class VaeDrawHelper {
         }
     }
 
-    /** Carved stone groove slider with forged-brass fill and chunky 3D pixel handle. */
-    public static void drawSlider(GuiGraphics gg, int x, int y, int w, int h, double ratio, int fillColor, boolean warn) {
-        drawCalibrationSlider(gg, x, y, w, h, ratio, -1.0, false, fillColor, warn);
-    }
-
     /**
      * Anvil calibration slider: recessed stone groove, optional vanilla baseline anchor notch,
      * directional delta highlight relative to baseline, and tactile 3D beveled thumb.

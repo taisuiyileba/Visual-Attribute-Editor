@@ -46,14 +46,6 @@ public enum AttributeOperationMode {
         };
     }
 
-    public static AttributeOperationMode fromCode(int code) {
-        return switch (code) {
-            case 1 -> MULTIPLY_BASE;
-            case 2 -> MULTIPLY_TOTAL;
-            default -> ADDITION;
-        };
-    }
-
     public AttributeOperationMode next() {
         AttributeOperationMode[] vals = values();
         return vals[(ordinal() + 1) % vals.length];

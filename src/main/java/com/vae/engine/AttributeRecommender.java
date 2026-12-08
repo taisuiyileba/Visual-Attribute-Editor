@@ -45,16 +45,23 @@ public final class AttributeRecommender {
         Set<String> ids = new LinkedHashSet<>();
         Set<String> cats = ItemClassifier.classify(stack);
 
-        if (cats.contains(ItemClassifier.CAT_RANGED_MAGIC)) {
+        if (cats.contains(ItemClassifier.CAT_MAGIC)) {
             addIfExists(ids, "irons_spellbooks:max_mana");
             addIfExists(ids, "irons_spellbooks:spell_power");
             addIfExists(ids, "irons_spellbooks:cooldown_reduction");
             addIfExists(ids, "irons_spellbooks:mana_regen");
             addIfExists(ids, "irons_spellbooks:cast_time_reduction");
             addIfExists(ids, "irons_spellbooks:fire_spell_power");
+            addIfExists(ids, "minecraft:generic.attack_damage");
+        } else if (cats.contains(ItemClassifier.CAT_RANGED)) {
             addIfExists(ids, "attributeslib:arrow_damage");
             addIfExists(ids, "attributeslib:draw_speed");
+            addIfExists(ids, "attributeslib:arrow_velocity");
+            addIfExists(ids, "attributeslib:crit_chance");
+            addIfExists(ids, "attributeslib:crit_damage");
             addIfExists(ids, "minecraft:generic.attack_damage");
+            addIfExists(ids, "minecraft:generic.movement_speed");
+            addIfExists(ids, "minecraft:generic.luck");
         } else if (cats.contains(ItemClassifier.CAT_MELEE_ALL)) {
             addIfExists(ids, "forge:entity_reach");
             addIfExists(ids, "irons_spellbooks:spell_power");

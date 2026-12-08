@@ -63,7 +63,8 @@ final class BatchStudioPanel {
             {ItemClassifier.CAT_MELEE_ALL, "全部近战"},
             {ItemClassifier.CAT_MELEE_SWORD, "剑 / 刀类"},
             {ItemClassifier.CAT_MELEE_AXE, "斧 / 重武"},
-            {ItemClassifier.CAT_RANGED_MAGIC, "法杖远程"},
+            {ItemClassifier.CAT_RANGED, "远程武器"},
+            {ItemClassifier.CAT_MAGIC, "法术装备"},
             {ItemClassifier.CAT_ARMOR_ALL, "全部护甲"},
             {ItemClassifier.CAT_ARMOR_HEAD, "头盔"},
             {ItemClassifier.CAT_ARMOR_CHEST, "胸甲"},
@@ -71,7 +72,10 @@ final class BatchStudioPanel {
             {ItemClassifier.CAT_ARMOR_FEET, "靴子"},
             {ItemClassifier.CAT_CURIOS_ALL, "饰品"},
             {ItemClassifier.CAT_TOOLS, "工具盾牌"},
-            {ItemClassifier.CAT_COMPAT_SPECIAL, "特色模组"}
+            {ItemClassifier.CAT_FOOD, "食物料理"},
+            {ItemClassifier.CAT_POTION, "药水魔药"},
+            {ItemClassifier.CAT_MATERIAL, "合成材料"},
+            {ItemClassifier.CAT_BLOCK, "建筑方块"}
     };
 
     private final Host host;
@@ -141,6 +145,14 @@ final class BatchStudioPanel {
         dropdown.close();
         if (existingToEdit != null) {
             this.draft = existingToEdit.copy();
+            if (this.draft.selector.categories.remove(ItemClassifier.CAT_RANGED_MAGIC)) {
+                if (!this.draft.selector.categories.contains(ItemClassifier.CAT_RANGED)) {
+                    this.draft.selector.categories.add(ItemClassifier.CAT_RANGED);
+                }
+                if (!this.draft.selector.categories.contains(ItemClassifier.CAT_MAGIC)) {
+                    this.draft.selector.categories.add(ItemClassifier.CAT_MAGIC);
+                }
+            }
             if (this.draft.actions.isEmpty()) this.draft.actions.add(new BatchAction());
             this.action = this.draft.actions.get(0);
             this.selectedMod = !this.draft.selector.modIds.isEmpty() ? this.draft.selector.modIds.get(0) : "";
@@ -578,20 +590,22 @@ final class BatchStudioPanel {
         int cw = (innerW - 9) / 4;
         boolean matchAll = draft.selector.matchAllItems;
         for (int i = 0; i < CATEGORIES.length; i++) {
-            int cx = x + (i % 4) * (cw + 3);
+            int col = i % 4;
+            int cx = x + col * (cw + 3);
             int cy = curY + (i / 4) * 18;
+            int actualW = (col == 3) ? (x + innerW - cx) : cw;
             boolean sel = !matchAll && draft.selector.categories.contains(CATEGORIES[i][0]);
-            boolean hov = inClip && VaeDrawHelper.hit(mx, localMy, cx, cy, cw, 16);
-            VaeDrawHelper.drawIconLabelButton(gg, cx, cy, cw, 16,
+            boolean hov = inClip && VaeDrawHelper.hit(mx, localMy, cx, cy, actualW, 16);
+            VaeDrawHelper.drawIconLabelButton(gg, cx, cy, actualW, 16,
                     sel ? VaeIcon.CHECK : null, CATEGORIES[i][1],
                     sel ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
                     matchAll ? VaeTheme.TEXT_DISABLED : (sel ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY),
                     hov && !matchAll, !matchAll);
             if (!matchAll) {
-                hits.add(new HitBox("cat:" + CATEGORIES[i][0], cx, cy, cw, 16));
+                hits.add(new HitBox("cat:" + CATEGORIES[i][0], cx, cy, actualW, 16));
             }
         }
-        curY += 56;
+        curY += ((CATEGORIES.length + 3) / 4) * 18 + 2;
 
         // Mod filter + Match-all toggle on one balanced row
         int allW = Math.min(118, innerW * 44 / 100);

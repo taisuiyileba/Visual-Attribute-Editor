@@ -69,10 +69,11 @@ import java.util.UUID;
  * Unified 3-Workspace Anvil Calibration Workbench (Dark Deepslate Workshop style):
  * - Top shell bar hosts the 3 primary workspaces cleanly on the left
  *   (装备编辑 | 批量调校 | 规则账本) and global history/preferences on the right.
- * - Workspace 1 (装备编辑): 3-tab source browser (我的装备 / 全部 / 已改), focal Anvil
- *   Calibration stage with vanilla baseline anchor ticks & piecewise practical sliders,
- *   clickable batch provenance links, Tab-chained inline numeric input, Unified Live Inspector
- *   (Tooltip + Combat Impact side by side), and 3-way Save & Continue protection.
+ * - Workspace 1 (装备编辑): Orthogonal source/status/mod/category browser (我的装备 / 物品库 +
+ *   全部 / 已改 / 未改 + 模组与多维分类筛选), focal Anvil Calibration stage with vanilla baseline
+ *   anchor ticks & piecewise practical sliders, clickable batch provenance links, Tab-chained inline
+ *   numeric input, Unified Live Inspector (Tooltip + Combat Impact side by side), and 3-way Save &
+ *   Continue protection.
  * - Workspace 2 (批量调校): Embedded Live Split-Pane Batch Studio (no 4-step blind wizard).
  * - Workspace 3 (规则账本): Embedded Structured Rules, Templates & Safety Ledger.
  */
@@ -97,15 +98,10 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
             {"2", "×2", "翻倍强化"}
     };
 
-    private static final String[][] CATALOG_CATEGORIES = {
-            {ItemClassifier.CAT_ALL, "全部"}, {ItemClassifier.CAT_MELEE_ALL, "近战"},
-            {ItemClassifier.CAT_RANGED_MAGIC, "法术"}, {ItemClassifier.CAT_ARMOR_ALL, "护甲"},
-            {ItemClassifier.CAT_CURIOS_ALL, "饰品"}, {ItemClassifier.CAT_TOOLS, "工具"},
-            {ItemClassifier.CAT_COMPAT_SPECIAL, "特色"}
-    };
-
     private Workspace workspace = Workspace.EDITOR;
-    private SourceTab sourceTab = SourceTab.MY_GEAR;
+    private BrowserFilterLogic.SourceScope sourceScope = BrowserFilterLogic.SourceScope.MY_GEAR;
+    private BrowserFilterLogic.ModifyFilter modifyFilter = BrowserFilterLogic.ModifyFilter.ALL;
+    private boolean categoryFiltersExpanded = true;
     private boolean compactMode;
     private boolean instanceMode;
     private boolean advancedMode;
@@ -136,7 +132,11 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
     private VaeEditBox itemSearchBox;
     private String activeCategory = ItemClassifier.CAT_ALL;
     private String activeModFilter = "";
-    private final Map<String, Integer> modItemCounts = new LinkedHashMap<>();
+    private final Map<Item, Set<String>> catalogCategoryCache = new java.util.IdentityHashMap<>();
+    private int statusCountAll = 0;
+    private int statusCountModified = 0;
+    private int statusCountUnmodified = 0;
+    private int statusCountInstanceModified = 0;
     private List<BrowserEntry> browserEntries = List.of();
     private int itemScroll = 0;
 
@@ -203,11 +203,11 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
     private final List<SpellRowHitZone> activeSpellZones = new ArrayList<>();
 
     private MainWorkbenchScreen(ItemStack initialStack, int invSlot, String curioSlotId, int curioSlotIndex,
-                                boolean compact, boolean preferInstance, SourceTab initialSource) {
+                                boolean compact, boolean preferInstance, BrowserFilterLogic.SourceScope initialScope) {
         super(Component.literal("可视化属性编辑器"));
         this.compactMode = compact;
         this.libraryOpen = !compact;
-        this.sourceTab = initialSource;
+        this.sourceScope = initialScope;
         this.boundInventorySlot = invSlot;
         this.boundCurioSlotId = curioSlotId != null ? curioSlotId : "";
         this.boundCurioSlotIndex = curioSlotIndex;
@@ -226,11 +226,11 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         LocalPlayer p = mc.player;
         ItemStack held = p != null ? p.getMainHandItem() : ItemStack.EMPTY;
         if (!held.isEmpty()) {
-            return new MainWorkbenchScreen(held, EditInstanceStackC2SPacket.SLOT_MAINHAND, "", -1, false, false, SourceTab.MY_GEAR);
+            return new MainWorkbenchScreen(held, EditInstanceStackC2SPacket.SLOT_MAINHAND, "", -1, false, false, BrowserFilterLogic.SourceScope.MY_GEAR);
         }
         boolean hasAnyGear = p != null && (!CuriosBridge.getEquippedCurios(p).isEmpty() || !p.getInventory().isEmpty());
         return new MainWorkbenchScreen(new ItemStack(Items.DIAMOND_SWORD), -999, "", -1, false, false,
-                hasAnyGear ? SourceTab.MY_GEAR : SourceTab.ALL_ITEMS);
+                hasAnyGear ? BrowserFilterLogic.SourceScope.MY_GEAR : BrowserFilterLogic.SourceScope.CATALOG);
     }
 
     public static MainWorkbenchScreen forInventoryItem(ItemStack stack, int invSlot, boolean quickCompact) {
@@ -238,7 +238,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         if (InstanceNbtEditor.hasInstanceSnapshot(stack)) {
             preferInst = true;
         }
-        return new MainWorkbenchScreen(stack, invSlot, "", -1, quickCompact, preferInst, SourceTab.MY_GEAR);
+        return new MainWorkbenchScreen(stack, invSlot, "", -1, quickCompact, preferInst, BrowserFilterLogic.SourceScope.MY_GEAR);
     }
 
     public static MainWorkbenchScreen forCurioItem(ItemStack stack, String curioSlotId, int curioSlotIndex, boolean quickCompact) {
@@ -246,11 +246,11 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         if (InstanceNbtEditor.hasInstanceSnapshot(stack)) {
             preferInst = true;
         }
-        return new MainWorkbenchScreen(stack, -999, curioSlotId, curioSlotIndex, quickCompact, preferInst, SourceTab.MY_GEAR);
+        return new MainWorkbenchScreen(stack, -999, curioSlotId, curioSlotIndex, quickCompact, preferInst, BrowserFilterLogic.SourceScope.MY_GEAR);
     }
 
     public static MainWorkbenchScreen forGlobalItem(ItemStack stack) {
-        return new MainWorkbenchScreen(stack, -999, "", -1, false, false, SourceTab.ALL_ITEMS);
+        return new MainWorkbenchScreen(stack, -999, "", -1, false, false, BrowserFilterLogic.SourceScope.CATALOG);
     }
 
     private boolean hasBoundLiveStack() {
@@ -279,8 +279,8 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         addRenderableWidget(itemSearchBox);
         computeLayout();
 
+        catalogCategoryCache.clear();
         if (!initialized) {
-            buildModList();
             initialized = true;
         } else if (draftChanges == 0 && awaitingSave == null) {
             reloadEditorRows();
@@ -369,12 +369,8 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         activeSpellZones.clear();
     }
 
-    private void buildModList() {
-        modItemCounts.clear();
-        for (ResourceLocation rl : ForgeRegistries.ITEMS.getKeys()) {
-            if ("minecraft".equals(rl.getNamespace()) && "air".equals(rl.getPath())) continue;
-            modItemCounts.merge(rl.getNamespace(), 1, Integer::sum);
-        }
+    private Set<String> getCatalogCategories(Item item) {
+        return catalogCategoryCache.computeIfAbsent(item, i -> ItemClassifier.classifyBase(new ItemStack(i)));
     }
 
     private void selectItem(ItemStack stack, int invSlot, String curioSlotId, int curioSlotIndex, @Nullable SlotTarget preferredSlot) {
@@ -409,46 +405,45 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
 
     private void refreshBrowserEntries() {
         String query = itemSearchBox != null ? itemSearchBox.getValue() : "";
+        boolean hasQuery = query != null && !query.isBlank();
         List<BrowserEntry> entries = new ArrayList<>();
         RuleEngine engine = RuleEngine.getInstance();
         LocalPlayer player = Minecraft.getInstance().player;
 
-        if (sourceTab == SourceTab.MY_GEAR) {
+        statusCountAll = 0;
+        statusCountModified = 0;
+        statusCountUnmodified = 0;
+        statusCountInstanceModified = 0;
+
+        if (sourceScope == BrowserFilterLogic.SourceScope.MY_GEAR) {
             List<BrowserItem> equipped = new ArrayList<>();
             List<BrowserItem> bag = new ArrayList<>();
-            if (player != null) {
-                ItemStack main = player.getMainHandItem();
-                if (!main.isEmpty()) {
-                    equipped.add(new BrowserItem(main.copy(), EditInstanceStackC2SPacket.SLOT_MAINHAND, "", -1, null, "主手"));
-                }
-                ItemStack off = player.getOffhandItem();
-                if (!off.isEmpty()) {
-                    equipped.add(new BrowserItem(off.copy(), EditInstanceStackC2SPacket.SLOT_OFFHAND, "", -1,
-                            SlotTarget.parse("vanilla:offhand"), "副手"));
-                }
-                String[] armorLabels = {"靴子", "护腿", "胸甲", "头盔"};
-                for (int i = 39; i >= 36; i--) {
-                    ItemStack armor = player.getInventory().getItem(i);
-                    if (!armor.isEmpty()) {
-                        equipped.add(new BrowserItem(armor.copy(), i, "", -1, null, armorLabels[i - 36]));
-                    }
-                }
-                for (CuriosBridge.EquippedCurio curio : CuriosBridge.getEquippedCurios(player)) {
-                    SlotTarget curioSlot = SlotTarget.ofCurio(curio.slotId());
-                    equipped.add(new BrowserItem(curio.stack().copy(), -999, curio.slotId(), curio.index(),
-                            curioSlot, curioSlot.getDisplayName()));
-                }
-                int selectedHotbar = player.getInventory().selected;
-                for (int i = 0; i < 36; i++) {
-                    if (i == selectedHotbar) continue;
-                    ItemStack s = player.getInventory().getItem(i);
-                    if (!s.isEmpty()) {
-                        bag.add(new BrowserItem(s.copy(), i, "", -1, null, i < 9 ? "快捷栏" : "背包"));
-                    }
+            collectPlayerGear(player, equipped, bag);
+
+            List<BrowserItem> eqFiltered = new ArrayList<>();
+            for (BrowserItem item : equipped) {
+                if (!matchesLiveNonStatusFilters(engine, item.stack(), query, hasQuery, item.badge())) continue;
+                boolean modified = isLiveStackModified(engine, item.stack());
+                statusCountAll++;
+                if (modified) statusCountModified++;
+                else statusCountUnmodified++;
+                if (BrowserFilterLogic.matchesModifyStatus(modifyFilter, modified)) {
+                    eqFiltered.add(item);
                 }
             }
-            List<BrowserItem> eqFiltered = filterByQuery(equipped, query);
-            List<BrowserItem> bagFiltered = filterByQuery(bag, query);
+
+            List<BrowserItem> bagFiltered = new ArrayList<>();
+            for (BrowserItem item : bag) {
+                if (!matchesLiveNonStatusFilters(engine, item.stack(), query, hasQuery, item.badge())) continue;
+                boolean modified = isLiveStackModified(engine, item.stack());
+                statusCountAll++;
+                if (modified) statusCountModified++;
+                else statusCountUnmodified++;
+                if (BrowserFilterLogic.matchesModifyStatus(modifyFilter, modified)) {
+                    bagFiltered.add(item);
+                }
+            }
+
             if (!eqFiltered.isEmpty()) {
                 entries.add(BrowserEntry.header("手持与穿戴 (" + eqFiltered.size() + ")"));
                 for (BrowserItem item : eqFiltered) entries.add(BrowserEntry.item(item));
@@ -457,80 +452,153 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                 entries.add(BrowserEntry.header("背包 (" + bagFiltered.size() + ")"));
                 for (BrowserItem item : bagFiltered) entries.add(BrowserEntry.item(item));
             }
-        } else if (sourceTab == SourceTab.MODIFIED) {
-            List<BrowserItem> instModified = new ArrayList<>();
-            if (player != null) {
-                for (CuriosBridge.EquippedCurio curio : CuriosBridge.getEquippedCurios(player)) {
-                    if (InstanceNbtEditor.hasInstanceSnapshot(curio.stack())) {
-                        SlotTarget cs = SlotTarget.ofCurio(curio.slotId());
-                        instModified.add(new BrowserItem(curio.stack().copy(), -999, curio.slotId(), curio.index(), cs, "单件 · " + cs.getDisplayName()));
-                    }
-                }
-                for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
-                    ItemStack s = player.getInventory().getItem(i);
-                    if (!s.isEmpty() && InstanceNbtEditor.hasInstanceSnapshot(s)) {
-                        instModified.add(new BrowserItem(s.copy(), i, "", -1, null, "单件修改"));
-                    }
-                }
-            }
-            List<BrowserItem> globalModified = new ArrayList<>();
-            for (Item item : ForgeRegistries.ITEMS.getValues()) {
-                if (item == Items.AIR) continue;
-                if (engine.isItemModified(item)) {
-                    globalModified.add(new BrowserItem(new ItemStack(item), -999, "", -1, null, ""));
-                }
-            }
-            globalModified.sort(Comparator.comparing(i -> i.stack().getHoverName().getString()));
-            List<BrowserItem> instFiltered = filterByQuery(instModified, query);
-            List<BrowserItem> globFiltered = filterByQuery(globalModified, query);
-            if (!instFiltered.isEmpty()) {
-                entries.add(BrowserEntry.header("单件铭刻 (" + instFiltered.size() + ")"));
-                for (BrowserItem item : instFiltered) entries.add(BrowserEntry.item(item));
-            }
-            if (!globFiltered.isEmpty()) {
-                if (!instFiltered.isEmpty()) entries.add(BrowserEntry.header("同类规则 (" + globFiltered.size() + ")"));
-                for (BrowserItem item : globFiltered) entries.add(BrowserEntry.item(item));
-            }
         } else {
-            List<BrowserItem> out = new ArrayList<>();
+            List<BrowserItem> instFiltered = new ArrayList<>();
+            for (BrowserItem item : collectPlayerInstanceModified(player)) {
+                if (matchesLiveNonStatusFilters(engine, item.stack(), query, hasQuery, item.badge())) {
+                    instFiltered.add(item);
+                }
+            }
+            statusCountInstanceModified = instFiltered.size();
+
+            List<BrowserItem> catalogMatched = new ArrayList<>();
             for (Item item : ForgeRegistries.ITEMS.getValues()) {
                 if (item == Items.AIR) continue;
-                ItemStack stack = new ItemStack(item);
                 ResourceLocation id = ForgeRegistries.ITEMS.getKey(item);
                 if (id == null) continue;
-                if (!activeModFilter.isEmpty() && !activeModFilter.equals(id.getNamespace())) continue;
-                if (!ItemClassifier.CAT_ALL.equals(activeCategory)) {
-                    if (!ItemClassifier.classify(stack).contains(activeCategory)) continue;
+                if (!BrowserFilterLogic.matchesMod(activeModFilter, id.getNamespace())) continue;
+                if (!BrowserFilterLogic.matchesCategory(activeCategory, getCatalogCategories(item))) continue;
+
+                ItemStack stack = new ItemStack(item);
+                int ruleMask = engine.getItemModificationMask(item);
+                boolean modified = ruleMask != RuleEngine.MOD_NONE;
+                if (hasQuery) {
+                    String hover = stack.getHoverName().getString();
+                    String modDisplay = VaeModMeta.getModDisplayName(id.getNamespace());
+                    String ruleTerms = BrowserFilterLogic.ruleSearchTerms(ruleMask, false);
+                    if (!PinyinSearchHelper.matches(query, List.of(), hover, id.toString(), id.getNamespace(), modDisplay, ruleTerms)) {
+                        continue;
+                    }
                 }
-                String hover = stack.getHoverName().getString();
-                String modDisplay = VaeModMeta.getModDisplayName(id.getNamespace());
-                if (!PinyinSearchHelper.matches(query, List.of(), hover, id.toString(), id.getNamespace(), modDisplay)) {
-                    continue;
+                statusCountAll++;
+                if (modified) statusCountModified++;
+                else statusCountUnmodified++;
+                if (BrowserFilterLogic.matchesModifyStatus(modifyFilter, modified)) {
+                    catalogMatched.add(new BrowserItem(stack, -999, "", -1, null, ""));
                 }
-                out.add(new BrowserItem(stack, -999, "", -1, null, ""));
             }
-            out.sort(Comparator
-                    .comparing((BrowserItem item) -> !engine.isItemModified(item.stack().getItem()))
-                    .thenComparing(item -> item.stack().getHoverName().getString()));
-            for (BrowserItem item : out) entries.add(BrowserEntry.item(item));
+
+            if (modifyFilter == BrowserFilterLogic.ModifyFilter.MODIFIED) {
+                catalogMatched.sort(Comparator
+                        .comparing((BrowserItem item) -> !engine.hasSingleItemRule(item.stack().getItem()))
+                        .thenComparing(item -> item.stack().getHoverName().getString()));
+                if (!instFiltered.isEmpty()) {
+                    entries.add(BrowserEntry.header("单件铭刻 (" + instFiltered.size() + ")"));
+                    for (BrowserItem item : instFiltered) entries.add(BrowserEntry.item(item));
+                }
+                if (!catalogMatched.isEmpty()) {
+                    entries.add(BrowserEntry.header("规则已改 (" + catalogMatched.size() + ")"));
+                    for (BrowserItem item : catalogMatched) entries.add(BrowserEntry.item(item));
+                }
+            } else if (modifyFilter == BrowserFilterLogic.ModifyFilter.UNMODIFIED) {
+                catalogMatched.sort(Comparator.comparing(item -> item.stack().getHoverName().getString()));
+                if (!catalogMatched.isEmpty()) {
+                    entries.add(BrowserEntry.header("未改物品 (" + catalogMatched.size() + ")"));
+                    for (BrowserItem item : catalogMatched) entries.add(BrowserEntry.item(item));
+                }
+            } else {
+                catalogMatched.sort(Comparator
+                        .comparing((BrowserItem item) -> !engine.isItemModified(item.stack().getItem()))
+                        .thenComparing(item -> item.stack().getHoverName().getString()));
+                if (!catalogMatched.isEmpty()) {
+                    boolean hasSub = BrowserFilterLogic.hasSubFilters(query, activeModFilter, activeCategory);
+                    entries.add(BrowserEntry.header((hasSub ? "匹配物品 (" : "全部物品 (") + catalogMatched.size() + ")"));
+                    for (BrowserItem item : catalogMatched) entries.add(BrowserEntry.item(item));
+                }
+            }
         }
 
         this.browserEntries = entries;
     }
 
-    private List<BrowserItem> filterByQuery(List<BrowserItem> source, String query) {
-        if (query == null || query.isBlank()) return source;
-        List<BrowserItem> out = new ArrayList<>();
-        for (BrowserItem item : source) {
-            ResourceLocation id = ForgeRegistries.ITEMS.getKey(item.stack().getItem());
-            String idStr = id != null ? id.toString() : "";
-            String ns = id != null ? id.getNamespace() : "";
-            String modDisplay = VaeModMeta.getModDisplayName(ns);
-            if (PinyinSearchHelper.matches(query, List.of(), item.stack().getHoverName().getString(), idStr, ns, modDisplay, item.badge())) {
-                out.add(item);
+    private void collectPlayerGear(@Nullable LocalPlayer player, List<BrowserItem> equipped, List<BrowserItem> bag) {
+        if (player == null) return;
+        ItemStack main = player.getMainHandItem();
+        if (!main.isEmpty()) {
+            equipped.add(new BrowserItem(main.copy(), EditInstanceStackC2SPacket.SLOT_MAINHAND, "", -1, null, "主手"));
+        }
+        ItemStack off = player.getOffhandItem();
+        if (!off.isEmpty()) {
+            equipped.add(new BrowserItem(off.copy(), EditInstanceStackC2SPacket.SLOT_OFFHAND, "", -1,
+                    SlotTarget.parse("vanilla:offhand"), "副手"));
+        }
+        String[] armorLabels = {"靴子", "护腿", "胸甲", "头盔"};
+        for (int i = 39; i >= 36; i--) {
+            ItemStack armor = player.getInventory().getItem(i);
+            if (!armor.isEmpty()) {
+                equipped.add(new BrowserItem(armor.copy(), i, "", -1, null, armorLabels[i - 36]));
             }
         }
-        return out;
+        for (CuriosBridge.EquippedCurio curio : CuriosBridge.getEquippedCurios(player)) {
+            SlotTarget curioSlot = SlotTarget.ofCurio(curio.slotId());
+            equipped.add(new BrowserItem(curio.stack().copy(), -999, curio.slotId(), curio.index(),
+                    curioSlot, curioSlot.getDisplayName()));
+        }
+        int selectedHotbar = player.getInventory().selected;
+        for (int i = 0; i < 36; i++) {
+            if (i == selectedHotbar) continue;
+            ItemStack s = player.getInventory().getItem(i);
+            if (!s.isEmpty()) {
+                bag.add(new BrowserItem(s.copy(), i, "", -1, null, i < 9 ? "快捷栏" : "背包"));
+            }
+        }
+    }
+
+    private List<BrowserItem> collectPlayerInstanceModified(@Nullable LocalPlayer player) {
+        List<BrowserItem> instModified = new ArrayList<>();
+        if (player == null) return instModified;
+        for (CuriosBridge.EquippedCurio curio : CuriosBridge.getEquippedCurios(player)) {
+            if (InstanceNbtEditor.hasInstanceSnapshot(curio.stack())) {
+                SlotTarget cs = SlotTarget.ofCurio(curio.slotId());
+                instModified.add(new BrowserItem(curio.stack().copy(), -999, curio.slotId(), curio.index(),
+                        cs, "单件 · " + cs.getDisplayName()));
+            }
+        }
+        String[] armorLabels = {"靴子", "护腿", "胸甲", "头盔"};
+        int selectedHotbar = player.getInventory().selected;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack s = player.getInventory().getItem(i);
+            if (s.isEmpty() || !InstanceNbtEditor.hasInstanceSnapshot(s)) continue;
+            if (i == selectedHotbar) {
+                instModified.add(new BrowserItem(s.copy(), EditInstanceStackC2SPacket.SLOT_MAINHAND, "", -1, null, "单件 · 主手"));
+            } else if (i == 40) {
+                instModified.add(new BrowserItem(s.copy(), EditInstanceStackC2SPacket.SLOT_OFFHAND, "", -1,
+                        SlotTarget.parse("vanilla:offhand"), "单件 · 副手"));
+            } else if (i >= 36 && i <= 39) {
+                instModified.add(new BrowserItem(s.copy(), i, "", -1, null, "单件 · " + armorLabels[i - 36]));
+            } else {
+                instModified.add(new BrowserItem(s.copy(), i, "", -1, null, i < 9 ? "单件 · 快捷栏" : "单件 · 背包"));
+            }
+        }
+        return instModified;
+    }
+
+    private boolean isLiveStackModified(RuleEngine engine, ItemStack stack) {
+        return engine.isItemModified(stack.getItem()) || InstanceNbtEditor.hasInstanceSnapshot(stack);
+    }
+
+    private boolean matchesLiveNonStatusFilters(RuleEngine engine, ItemStack stack, String query, boolean hasQuery, String badge) {
+        if (stack.isEmpty()) return false;
+        ResourceLocation id = ForgeRegistries.ITEMS.getKey(stack.getItem());
+        if (id == null) return false;
+        if (!BrowserFilterLogic.matchesMod(activeModFilter, id.getNamespace())) return false;
+        if (!BrowserFilterLogic.matchesCategory(activeCategory, ItemClassifier.classifyBase(stack))) return false;
+        if (!hasQuery) return true;
+        String modDisplay = VaeModMeta.getModDisplayName(id.getNamespace());
+        int ruleMask = engine.getItemModificationMask(stack.getItem());
+        String ruleTerms = BrowserFilterLogic.ruleSearchTerms(ruleMask, InstanceNbtEditor.hasInstanceSnapshot(stack));
+        return PinyinSearchHelper.matches(query, List.of(), stack.getHoverName().getString(),
+                id.toString(), id.getNamespace(), modDisplay, badge, ruleTerms);
     }
 
     private void reloadEditorRows() {
@@ -1192,38 +1260,35 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         int x = leftX;
         int w = leftW;
 
-        // First-class segmented Source Switch: [我的装备 | 全部 | 已改] + collapse chevron
+        // Band 1: Source Scope Switch [我的装备 | 物品库] + collapse chevron
         int collapseW = 16;
         int segW = w - collapseW - 3;
         VaeDrawHelper.drawSegmentedWell(gg, x, bodyY + 1, segW, 18);
-        String[] tabLabels = {"我的装备", "全部", "已改"};
-        SourceTab[] tabs = {SourceTab.MY_GEAR, SourceTab.ALL_ITEMS, SourceTab.MODIFIED};
         int segInnerW = segW - 4;
-        int w0 = segInnerW * 44 / 100;
-        int w1 = segInnerW * 28 / 100;
-        int w2 = segInnerW - w0 - w1;
-        int[] widths = {w0, w1, w2};
-        int sx = x + 2;
-        for (int i = 0; i < 3; i++) {
-            boolean sel = sourceTab == tabs[i];
-            ButtonRect btn = new ButtonRect("source:" + tabs[i].name(), sx, bodyY + 3, widths[i], 14);
-            libraryButtons.add(btn);
-            boolean hov = btn.hit(mx, my);
-            VaeDrawHelper.drawSegmentItem(gg, btn.x(), btn.y(), btn.w(), btn.h(), null, tabLabels[i],
-                    sel, VaeDrawHelper.ButtonTone.SELECTED, hov, true);
-            if (hov) {
-                tip.add(switch (tabs[i]) {
-                    case MY_GEAR -> "查看手持、穿戴护甲、饰品栏与背包（支持「仅此一件」单件修改）";
-                    case ALL_ITEMS -> "浏览全游戏与已安装模组的所有物品";
-                    case MODIFIED -> "仅显示已修改或含单件铭刻的物品";
-                });
-            }
-            sx += widths[i];
-        }
+        int scopeW0 = segInnerW / 2;
+        int scopeW1 = segInnerW - scopeW0;
+        boolean showScopeIcons = w >= 186;
+
+        ButtonRect gearBtn = new ButtonRect("scope:MY_GEAR", x + 2, bodyY + 3, scopeW0, 14);
+        libraryButtons.add(gearBtn);
+        boolean gearHov = gearBtn.hit(mx, my);
+        VaeDrawHelper.drawSegmentItem(gg, gearBtn.x(), gearBtn.y(), gearBtn.w(), gearBtn.h(),
+                showScopeIcons ? VaeIcon.BACKPACK : null, "我的装备",
+                sourceScope == BrowserFilterLogic.SourceScope.MY_GEAR, VaeDrawHelper.ButtonTone.SELECTED, gearHov, true);
+        if (gearHov) tip.add("查看手持、穿戴护甲、饰品栏与背包（支持「仅此一件」单件修改）");
+
+        ButtonRect catalogBtn = new ButtonRect("scope:CATALOG", x + 2 + scopeW0, bodyY + 3, scopeW1, 14);
+        libraryButtons.add(catalogBtn);
+        boolean catalogHov = catalogBtn.hit(mx, my);
+        VaeDrawHelper.drawSegmentItem(gg, catalogBtn.x(), catalogBtn.y(), catalogBtn.w(), catalogBtn.h(),
+                showScopeIcons ? VaeIcon.LIBRARY : null, "物品库",
+                sourceScope == BrowserFilterLogic.SourceScope.CATALOG, VaeDrawHelper.ButtonTone.SELECTED, catalogHov, true);
+        if (catalogHov) tip.add("浏览原版与所有已安装模组的全部物品");
+
         action(gg, libraryButtons, "toggle_library", x + w - collapseW, bodyY + 1, collapseW, 18, "", VaeIcon.CHEVRON_LEFT,
                 VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_MUTED, true, mx, my, tip, "收起物品栏，扩大校调区");
 
-        // Recessed search input
+        // Band 2: Recessed search input
         VaeDrawHelper.drawRecessedWell(gg, x, bodyY + 22, w, 18, VaeTheme.BG_INPUT, itemSearchBox.isFocused());
         VaeIcon.SEARCH.drawCentered(gg, x + 9.5f, bodyY + 31f, 10f, VaeTheme.TEXT_MUTED);
         itemSearchBox.setX(x + 18);
@@ -1235,39 +1300,99 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                     VaeDrawHelper.ButtonTone.SUBTLE, VaeTheme.TEXT_SECONDARY, true, mx, my, tip, "清空搜索");
         }
 
-        int listTop = bodyY + 44;
-        if (sourceTab == SourceTab.ALL_ITEMS) {
-            boolean hasModFilter = !activeModFilter.isEmpty();
-            int clearModW = hasModFilter ? 18 : 0;
-            int modW = w - (hasModFilter ? clearModW + 2 : 0);
-            String modLabel = hasModFilter ? VaeModMeta.getModDisplayName(activeModFilter) : "全部模组";
-            modBtnRect = new ButtonRect("mod", x, listTop, modW, 18);
-            libraryButtons.add(modBtnRect);
-            boolean modHov = modBtnRect.hit(mx, my);
-            VaeDrawHelper.drawDropdownButton(gg, x, listTop, modW, 18, null, modLabel,
-                    hasModFilter ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
-                    hasModFilter ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY, modHov, true);
-            if (modHov) tip.add("按来源模组筛选" + (hasModFilter ? "（右键清空）" : ""));
-            if (hasModFilter) {
-                action(gg, libraryButtons, "mod_clear", x + modW + 2, listTop, clearModW, 18, "", VaeIcon.CLOSE,
-                        VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_SECONDARY, true, mx, my, tip, "清空模组筛选");
+        // Band 3: Orthogonal Modification Status Switch [全部 | 已改 | 未改]
+        int statusY = bodyY + 43;
+        VaeDrawHelper.drawSegmentedWell(gg, x, statusY, w, 18);
+        BrowserFilterLogic.ModifyFilter[] statuses = {
+                BrowserFilterLogic.ModifyFilter.ALL,
+                BrowserFilterLogic.ModifyFilter.MODIFIED,
+                BrowserFilterLogic.ModifyFilter.UNMODIFIED
+        };
+        String[] statusLabels = {"全部", "已改", "未改"};
+        int stInnerW = w - 4;
+        int stW0 = stInnerW / 3;
+        int stW1 = stInnerW / 3;
+        int stW2 = stInnerW - stW0 - stW1;
+        int[] stWidths = {stW0, stW1, stW2};
+        int stX = x + 2;
+        for (int i = 0; i < statuses.length; i++) {
+            BrowserFilterLogic.ModifyFilter st = statuses[i];
+            boolean sel = modifyFilter == st;
+            ButtonRect btn = new ButtonRect("status:" + st.name(), stX, statusY + 2, stWidths[i], 14);
+            libraryButtons.add(btn);
+            boolean hov = btn.hit(mx, my);
+            VaeDrawHelper.drawSegmentItem(gg, btn.x(), btn.y(), btn.w(), btn.h(), null, statusLabels[i],
+                    sel, VaeDrawHelper.ButtonTone.SELECTED, hov, true);
+            if (hov) {
+                tip.add(switch (st) {
+                    case ALL -> "全部物品（当前筛选共 " + statusCountAll + " 件）";
+                    case MODIFIED -> {
+                        String extra = (sourceScope == BrowserFilterLogic.SourceScope.CATALOG && statusCountInstanceModified > 0)
+                                ? " + " + statusCountInstanceModified + " 件单件铭刻" : "";
+                        yield "仅显示已修改物品（" + statusCountModified + " 件" + extra + " · 可叠加模组与分类筛选）";
+                    }
+                    case UNMODIFIED -> "仅显示尚未修改的物品（" + statusCountUnmodified + " 件 · 可叠加模组与分类筛选）";
+                });
             }
-            listTop += 22;
+            stX += stWidths[i];
+        }
 
-            int chipW = (w - 9) / 4;
-            for (int i = 0; i < CATALOG_CATEGORIES.length; i++) {
-                String[] category = CATALOG_CATEGORIES[i];
-                boolean sel = activeCategory.equals(category[0]);
-                int cx = x + (i % 4) * (chipW + 3);
-                int cy = listTop + (i / 4) * 18;
-                int actualW = (i == CATALOG_CATEGORIES.length - 1 && i % 4 == 2) ? (x + w - cx) : chipW;
-                action(gg, libraryButtons, "category:" + category[0],
-                        cx, cy, actualW, 16, category[1], null,
+        // Band 4: Context-aware Mod Filter + Category Drawer Toggle (always composable with ALL/MODIFIED/UNMODIFIED!)
+        int modY = bodyY + 64;
+        int modH = 17;
+        boolean hasModFilter = !activeModFilter.isEmpty();
+        boolean hasCatFilter = !ItemClassifier.CAT_ALL.equals(activeCategory);
+        int catToggleW = 17;
+        int clearModW = hasModFilter ? 17 : 0;
+        int modW = w - catToggleW - 2 - (hasModFilter ? clearModW + 2 : 0);
+        String modLabel = hasModFilter ? VaeModMeta.getModDisplayName(activeModFilter) : "全部模组";
+        modBtnRect = new ButtonRect("mod", x, modY, modW, modH);
+        libraryButtons.add(modBtnRect);
+        boolean modHov = modBtnRect.hit(mx, my);
+        VaeDrawHelper.drawDropdownButton(gg, x, modY, modW, modH, null, modLabel,
+                hasModFilter ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
+                hasModFilter ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY, modHov, true);
+        if (modHov) tip.add("按来源模组筛选（仅显示当前条件下有物品的模组" + (hasModFilter ? " · 右键清空" : "") + "）");
+
+        int curModRight = x + modW + 2;
+        if (hasModFilter) {
+            action(gg, libraryButtons, "mod_clear", curModRight, modY, clearModW, modH, "", VaeIcon.CLOSE,
+                    VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_SECONDARY, true, mx, my, tip, "清空模组筛选");
+            curModRight += clearModW + 2;
+        }
+        String catToggleTip = categoryFiltersExpanded
+                ? ("收起分类标签，扩大列表视野" + (hasCatFilter ? "（当前：" + BrowserFilterLogic.getCategoryShortLabel(activeCategory) + " · 右键重置）" : ""))
+                : ("展开分类标签" + (hasCatFilter ? "（当前：" + BrowserFilterLogic.getCategoryShortLabel(activeCategory) + " · 右键重置）" : ""));
+        action(gg, libraryButtons, "toggle_cat", curModRight, modY, catToggleW, modH, "",
+                categoryFiltersExpanded ? VaeIcon.CHEVRON_UP : VaeIcon.FILTER,
+                (!categoryFiltersExpanded && hasCatFilter) ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
+                (!categoryFiltersExpanded && hasCatFilter) ? VaeTheme.BRASS_TEXT : VaeTheme.TEXT_SECONDARY,
+                true, mx, my, tip, catToggleTip);
+
+        // Band 5: Peer Category Grid (3 rows × 4 columns, cleanly aligned to full width)
+        int listTop = modY + modH + 3;
+        if (categoryFiltersExpanded) {
+            BrowserFilterLogic.CategoryOption[] cats = BrowserFilterLogic.PEER_CATEGORIES;
+            int cols = 4;
+            int gapX = 2;
+            int chipW = (w - gapX * (cols - 1)) / cols;
+            int chipH = 16;
+            int pitchY = 18;
+            for (int i = 0; i < cats.length; i++) {
+                BrowserFilterLogic.CategoryOption cat = cats[i];
+                int col = i % cols;
+                int row = i / cols;
+                int cx = x + col * (chipW + gapX);
+                int cy = listTop + row * pitchY;
+                int actualW = (col == cols - 1) ? (x + w - cx) : chipW;
+                boolean sel = activeCategory.equals(cat.id());
+                action(gg, libraryButtons, "category:" + cat.id(),
+                        cx, cy, actualW, chipH, cat.label(), null,
                         sel ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
-                        sel ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY, true, mx, my, tip,
-                        ItemClassifier.CAT_COMPAT_SPECIAL.equals(category[0]) ? "铁魔法法术书、拔刀剑等模组特色装备" : null);
+                        sel ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_SECONDARY, true, mx, my, tip, cat.tooltip());
             }
-            listTop += 38;
+            int rows = (cats.length + cols - 1) / cols;
+            listTop += rows * pitchY + 2;
         }
 
         libraryListY = listTop;
@@ -1279,15 +1404,29 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         int innerY = libraryListY + 2;
         int innerW = w - 4;
         int innerH = libraryListH - 4;
+        String query = itemSearchBox != null ? itemSearchBox.getValue() : "";
+        boolean hasSubFilters = BrowserFilterLogic.hasSubFilters(query, activeModFilter, activeCategory);
+        boolean anyFilterActive = BrowserFilterLogic.hasAnyActiveFilter(modifyFilter, query, activeModFilter, activeCategory);
 
         if (browserEntries.isEmpty()) {
             libraryScrollbar.reset();
-            String emptyMsg = switch (sourceTab) {
-                case MY_GEAR -> "身上和背包中暂无装备";
-                case MODIFIED -> "暂未修改过任何物品";
-                case ALL_ITEMS -> "无匹配物品";
-            };
-            VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(emptyMsg, innerW - 10), innerX + 6, innerY + 10, VaeTheme.TEXT_MUTED);
+            String emptyMsg = BrowserFilterLogic.describeEmptyState(sourceScope, modifyFilter, hasSubFilters);
+            List<String> lines = VaeDrawHelper.wrap(emptyMsg, Math.max(40, innerW - 12));
+            int ly = innerY + 10;
+            for (String line : lines) {
+                if (ly + 11 > innerY + innerH) break;
+                VaeDrawHelper.drawText(gg, line, innerX + 6, ly, VaeTheme.TEXT_MUTED);
+                ly += 12;
+            }
+            if (hasSubFilters && ly + 22 <= innerY + innerH) {
+                int btnW = Math.min(82, innerW - 12);
+                action(gg, libraryButtons, "reset_sub_filters", innerX + 6, ly + 4, btnW, 18, "清空筛选", VaeIcon.RESET,
+                        VaeDrawHelper.ButtonTone.STONE, VaeTheme.BRASS_TEXT, true, mx, my, tip, "清空搜索、模组与分类筛选");
+            } else if (!hasSubFilters && modifyFilter != BrowserFilterLogic.ModifyFilter.ALL && ly + 22 <= innerY + innerH) {
+                int btnW = Math.min(82, innerW - 12);
+                action(gg, libraryButtons, "status:ALL", innerX + 6, ly + 4, btnW, 18, "查看全部", VaeIcon.EYE,
+                        VaeDrawHelper.ButtonTone.STONE, VaeTheme.BRASS_TEXT, true, mx, my, tip, "切换回显示全部物品");
+            }
             return;
         }
 
@@ -1299,12 +1438,33 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         enableScaledScissor(gg, innerX, innerY, innerX + innerW, innerY + innerH);
         RuleEngine engine = RuleEngine.getInstance();
         int rowY = innerY;
+        boolean inClip = my >= innerY && my < innerY + innerH;
         for (int i = itemScroll; i < browserEntries.size() && rowY < innerY + innerH; i++) {
             BrowserEntry entry = browserEntries.get(i);
             if (entry.headerLabel() != null) {
                 gg.fill(innerX, rowY, innerX + itemW, rowY + SECTION_ROW - 1, VaeTheme.BG_HEADER);
                 VaeDrawHelper.drawRowSeparator(gg, innerX, rowY + SECTION_ROW - 1, itemW);
-                VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(entry.headerLabel(), itemW - 10),
+                int resetReserve = 0;
+                if (i == 0 && anyFilterActive) {
+                    String resetTxt = "重置";
+                    int rw = VaeDrawHelper.textWidth(resetTxt) + 8;
+                    int rx = innerX + itemW - rw - 2;
+                    int ry = rowY + 2;
+                    int rh = Math.min(SECTION_ROW - 5, Math.max(0, innerY + innerH - ry));
+                    if (rh > 4 && rx > innerX + 36) {
+                        ButtonRect resetBtn = new ButtonRect("reset_all_filters", rx, ry, rw, rh);
+                        libraryButtons.add(resetBtn);
+                        boolean rHov = inClip && resetBtn.hit(mx, my);
+                        if (rHov) {
+                            gg.fill(rx, ry, rx + rw, ry + rh, VaeTheme.BG_CONTROL_HOVER);
+                            tip.add("重置全部筛选（状态、搜索、模组与分类）");
+                        }
+                        VaeDrawHelper.drawText(gg, resetTxt, rx + 4, VaeDrawHelper.centeredTextY(rowY, SECTION_ROW),
+                                rHov ? VaeTheme.BRASS_TEXT : VaeTheme.TEXT_MUTED);
+                        resetReserve = rw + 4;
+                    }
+                }
+                VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(entry.headerLabel(), Math.max(20, itemW - 10 - resetReserve)),
                         innerX + 6, VaeDrawHelper.centeredTextY(rowY, SECTION_ROW), VaeTheme.BRASS_TEXT);
                 rowY += SECTION_ROW;
                 continue;
@@ -1326,7 +1486,6 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
             boolean selected = selectedItemId.equals(key.toString()) && sameBinding;
             int hitH = Math.min(ITEM_ROW - 1, innerY + innerH - rowY);
             ButtonRect hit = new ButtonRect("item:" + i, innerX, rowY, itemW, hitH);
-            boolean inClip = my >= innerY && my < innerY + innerH;
             boolean hovered = inClip && hit.hit(mx, my);
             libraryButtons.add(hit);
 
@@ -1340,10 +1499,19 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
 
             gg.renderItem(stack, innerX + 4, rowY + 5);
             boolean hasInstSnap = InstanceNbtEditor.hasInstanceSnapshot(stack);
-            boolean changed = engine.isItemModified(stack.getItem()) || hasInstSnap;
+            int ruleMask = engine.getItemModificationMask(stack.getItem());
+            boolean changed = ruleMask != RuleEngine.MOD_NONE || hasInstSnap;
             String name = stack.getHoverName().getString();
             String modDisplay = VaeModMeta.getModDisplayName(key.getNamespace());
-            String sub = !item.badge().isEmpty() ? item.badge() : modDisplay;
+            String sub;
+            if (!item.badge().isEmpty()) {
+                sub = item.badge();
+            } else if (modifyFilter == BrowserFilterLogic.ModifyFilter.MODIFIED && ruleMask != RuleEngine.MOD_NONE) {
+                String prov = BrowserFilterLogic.shortProvenanceLabel(ruleMask, false);
+                sub = prov.isEmpty() ? modDisplay : (modDisplay + " · " + prov);
+            } else {
+                sub = modDisplay;
+            }
             int rightReserve = changed ? 11 : 4;
             VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(name, Math.max(20, itemW - 24 - rightReserve)),
                     innerX + 24, rowY + 3, VaeTheme.TEXT_PRIMARY);
@@ -1356,8 +1524,8 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
             if (hovered) {
                 tip.add(name);
                 tip.add(modDisplay + (advancedMode ? " (" + key + ")" : ""));
-                if (hasInstSnap) tip.add("§d含单件铭刻修改");
-                else if (changed) tip.add("§e已应用同类规则");
+                String provTip = BrowserFilterLogic.tooltipProvenanceLine(ruleMask, hasInstSnap);
+                if (!provTip.isEmpty()) tip.add(provTip);
             }
             rowY += ITEM_ROW;
         }
@@ -2338,7 +2506,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         }
 
         ButtonRect hit = hitButton(libraryButtons, mx, my);
-        if (hit != null && (button == 0 || ("mod".equals(hit.id()) && button == 1))) {
+        if (hit != null && (button == 0 || (("mod".equals(hit.id()) || "toggle_cat".equals(hit.id())) && button == 1))) {
             handleLibrary(hit.id(), button);
             return true;
         }
@@ -2477,15 +2645,49 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
             toggleLibraryPanel();
             return;
         }
-        if (id.startsWith("source:")) {
-            sourceTab = SourceTab.valueOf(id.substring("source:".length()));
+        if (id.startsWith("scope:")) {
+            sourceScope = BrowserFilterLogic.SourceScope.valueOf(id.substring("scope:".length()));
+            itemScroll = 0;
+            refreshBrowserEntries();
+            return;
+        }
+        if (id.startsWith("status:")) {
+            modifyFilter = BrowserFilterLogic.ModifyFilter.valueOf(id.substring("status:".length()));
             itemScroll = 0;
             refreshBrowserEntries();
             return;
         }
         switch (id) {
-            case "clear" -> itemSearchBox.setValue("");
+            case "clear" -> {
+                itemSearchBox.setValue("");
+                return;
+            }
             case "mod_clear" -> activeModFilter = "";
+            case "toggle_cat" -> {
+                if (button == 1) {
+                    activeCategory = ItemClassifier.CAT_ALL;
+                } else {
+                    categoryFiltersExpanded = !categoryFiltersExpanded;
+                    return;
+                }
+            }
+            case "reset_sub_filters" -> {
+                activeModFilter = "";
+                activeCategory = ItemClassifier.CAT_ALL;
+                if (itemSearchBox != null && !itemSearchBox.getValue().isEmpty()) {
+                    itemSearchBox.setValue("");
+                    return;
+                }
+            }
+            case "reset_all_filters" -> {
+                modifyFilter = BrowserFilterLogic.ModifyFilter.ALL;
+                activeModFilter = "";
+                activeCategory = ItemClassifier.CAT_ALL;
+                if (itemSearchBox != null && !itemSearchBox.getValue().isEmpty()) {
+                    itemSearchBox.setValue("");
+                    return;
+                }
+            }
             case "mod" -> {
                 if (button == 1) {
                     activeModFilter = "";
@@ -3466,13 +3668,59 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
 
     private void openModDropdown() {
         if (modBtnRect == null) return;
-        List<SearchableDropdownOverlay.Option> options = VaeModMeta.buildModOptions(modItemCounts, "全部模组", true);
+        Map<String, Integer> contextualCounts = computeContextualModCounts();
+        List<SearchableDropdownOverlay.Option> options = VaeModMeta.buildModOptions(contextualCounts, "全部模组", true);
         dropdown.open(modBtnRect.x(), modBtnRect.y(), modBtnRect.w(), modBtnRect.h(), vWidth, vHeight,
                 true, "搜索模组…", options, List.of(), "", activeModFilter, picked -> {
                     activeModFilter = picked;
                     itemScroll = 0;
                     refreshBrowserEntries();
                 });
+    }
+
+    private Map<String, Integer> computeContextualModCounts() {
+        RuleEngine engine = RuleEngine.getInstance();
+        LocalPlayer player = Minecraft.getInstance().player;
+        List<BrowserFilterLogic.FilterableMeta> candidates = new ArrayList<>();
+
+        if (sourceScope == BrowserFilterLogic.SourceScope.MY_GEAR) {
+            List<BrowserItem> equipped = new ArrayList<>();
+            List<BrowserItem> bag = new ArrayList<>();
+            collectPlayerGear(player, equipped, bag);
+            for (BrowserItem item : equipped) {
+                addLiveMeta(engine, candidates, item.stack());
+            }
+            for (BrowserItem item : bag) {
+                addLiveMeta(engine, candidates, item.stack());
+            }
+        } else {
+            if (modifyFilter == BrowserFilterLogic.ModifyFilter.MODIFIED) {
+                for (BrowserItem item : collectPlayerInstanceModified(player)) {
+                    addLiveMeta(engine, candidates, item.stack());
+                }
+            }
+            for (Item item : ForgeRegistries.ITEMS.getValues()) {
+                if (item == Items.AIR) continue;
+                ResourceLocation id = ForgeRegistries.ITEMS.getKey(item);
+                if (id == null) continue;
+                boolean modified = engine.isItemModified(item);
+                if (!BrowserFilterLogic.matchesModifyStatus(modifyFilter, modified)) continue;
+                Set<String> cats = getCatalogCategories(item);
+                candidates.add(new BrowserFilterLogic.FilterableMeta(id.getNamespace(), cats, modified));
+            }
+        }
+
+        return BrowserFilterLogic.buildContextualModCounts(candidates, modifyFilter, activeCategory, activeModFilter);
+    }
+
+    private void addLiveMeta(RuleEngine engine, List<BrowserFilterLogic.FilterableMeta> out, ItemStack stack) {
+        if (stack.isEmpty()) return;
+        ResourceLocation id = ForgeRegistries.ITEMS.getKey(stack.getItem());
+        if (id == null) return;
+        out.add(new BrowserFilterLogic.FilterableMeta(
+                id.getNamespace(),
+                ItemClassifier.classifyBase(stack),
+                isLiveStackModified(engine, stack)));
     }
 
     private void openSlotDropdown() {
@@ -3517,8 +3765,6 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
     }
 
     private enum Workspace { EDITOR, BATCH, LEDGER }
-
-    private enum SourceTab { MY_GEAR, ALL_ITEMS, MODIFIED }
 
     private enum EditorNarrowView { EDITOR, LIBRARY, INSPECTOR }
 

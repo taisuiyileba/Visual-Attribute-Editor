@@ -8,7 +8,6 @@ import net.minecraft.world.item.ItemStack;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,10 +51,6 @@ public final class CompatManager {
     public boolean isInstanceOnly(String adapterId, String propertyKey) {
         INbtCompatAdapter adapter = getAdapter(adapterId);
         return adapter != null && propertyKey != null && adapter.isInstanceOnly(propertyKey);
-    }
-
-    public List<INbtCompatAdapter> getAllAdapters() {
-        return Collections.unmodifiableList(new ArrayList<>(adapters.values()));
     }
 
     public List<INbtCompatAdapter> getActiveAdapters() {

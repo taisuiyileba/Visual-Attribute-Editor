@@ -115,8 +115,44 @@ tasks.named('jar', Jar) {
     finalizedBy 'reobfJar'
 }
 
+afterEvaluate {
+    tasks.named('reobfJar') {
+        doLast {
+            def jarFile = tasks.named('jar', Jar).get().archiveFile.get().asFile
+            if (!jarFile.exists()) return
+            def tempFile = new File(jarFile.parentFile, jarFile.name + '.tmp')
+            new java.util.zip.ZipFile(jarFile).withCloseable { zip ->
+                def entries = zip.entries().toList().findAll { !it.isDirectory() }
+                entries.sort { a, b ->
+                    if (a.name == 'META-INF/MANIFEST.MF') return -1
+                    if (b.name == 'META-INF/MANIFEST.MF') return 1
+                    return a.name <=> b.name
+                }
+                new java.util.zip.ZipOutputStream(new FileOutputStream(tempFile)).withCloseable { zos ->
+                    zos.setLevel(java.util.zip.Deflater.BEST_COMPRESSION)
+                    entries.each { entry ->
+                        def next = new java.util.zip.ZipEntry(entry.name)
+                        if (entry.time >= 0) next.setTime(entry.time)
+                        zos.putNextEntry(next)
+                        zip.getInputStream(entry).withCloseable { input ->
+                            input.transferTo(zos)
+                        }
+                        zos.closeEntry()
+                    }
+                }
+            }
+            java.nio.file.Files.move(
+                    tempFile.toPath(),
+                    jarFile.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+            )
+        }
+    }
+}
+
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+    options.debugOptions.debugLevel = 'source,lines'
 }
 
 tasks.named('test', Test) {

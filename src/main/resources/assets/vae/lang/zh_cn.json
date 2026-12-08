@@ -1,8 +1,5 @@
 {
   "key.categories.vae": "可视化属性编辑器 (VAE)",
   "key.vae.open_editor": "打开属性编辑器（手持物品快速编辑）",
-  "key.vae.hover_edit": "悬停编辑物品（背包 / 箱子 / JEI）",
-  "screen.vae.title": "可视化属性编辑器",
-  "command.vae.reloaded": "已重新加载可视化属性编辑器配置。",
-  "command.vae.no_permission": "权限不足，需要管理员(OP)权限。"
+  "key.vae.hover_edit": "悬停编辑物品（背包 / 箱子 / JEI）"
 }

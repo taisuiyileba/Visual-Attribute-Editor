@@ -64,8 +64,4 @@ public final class ClientRuleState {
     public static void setOnSyncListener(Runnable listener) {
         onSyncListener = listener;
     }
-
-    public static boolean isInWorld() {
-        return Minecraft.getInstance().player != null && Minecraft.getInstance().level != null;
-    }
 }

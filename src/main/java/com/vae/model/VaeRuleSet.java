@@ -21,10 +21,6 @@ public class VaeRuleSet {
     public VaeRuleSet() {
     }
 
-    public void bumpRevision() {
-        this.revision++;
-    }
-
     public void sortBatchRules() {
         if (batchRules != null) {
             batchRules.sort(Comparator.comparingInt((BatchRule r) -> r.priority).thenComparingLong(r -> r.createdAt));

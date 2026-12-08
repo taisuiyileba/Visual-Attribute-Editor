@@ -20,9 +20,9 @@
 
 - **Direct Final-Value Editing**: Displays and edits final in-game tooltip values directly (e.g., editing a Diamond Sword's attack damage from `7` to `15`) and presents percentage-based stats in `%`, removing manual offset calculations and modifier operation jargon.
 - **Instance & Global Modes**: Choose between editing only the single held item or creating a global rule that dynamically applies to all items of that type without altering base item NBT.
-- **Live Preview & Impact Comparison**: Includes a live in-game tooltip preview alongside estimated combat and stat changes (damage, DPS, health, and movement speed) before saving.
-- **Guided Batch Editing**: Filter items by category, source mod, or tag to scale or add attributes in bulk, with a full before/after diff preview and per-item exclusion before applying.
-- **Rule Management & Recovery**: Supports Undo/Redo, single-item restoration, per-mod reset, automatic JSON backups before bulk resets, and clipboard JSON import/export for sharing configurations.
+- **Unified Live Inspector**: Combines a 1:1 in-game tooltip preview and estimated combat/stat impact (damage, DPS, health, and movement speed) side by side before saving.
+- **Live Split-Pane Batch Studio**: Configure item filters (category, source mod, attribute range, or tag) and batch actions on the left while inspecting real-time per-item before/after diffs and exclusions on the right.
+- **Rule Ledger & Recovery**: Manage batch rules, single-item overrides, presets, and automatic JSON backups inside the embedded Rule Ledger, with Undo/Redo, per-mod reset, and clipboard JSON import/export.
 - **Durability & Unbreakable**: Adjust maximum item durability or toggle the vanilla Unbreakable state directly in the workbench.
 
 ---

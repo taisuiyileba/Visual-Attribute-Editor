@@ -38,7 +38,6 @@ final class VaeAttributeIcons {
     private static final ResourceLocation EFF_JUMP = mobEffect("jump_boost");
     private static final ResourceLocation EFF_SLOW_FALL = mobEffect("slow_falling");
     private static final ResourceLocation PARTICLE_CRIT = ResourceLocation.fromNamespaceAndPath("minecraft", "textures/particle/critical_hit.png");
-    private static final ResourceLocation TEX_BACKPACK = ResourceLocation.fromNamespaceAndPath("vae", "textures/gui/backpack.png");
     private static final ResourceLocation TEX_DPS = vaeAttr("dps");
 
     private static final Map<String, IconSpec> ATTR_ICONS = new HashMap<>();
@@ -164,10 +163,6 @@ final class VaeAttributeIcons {
         return putAttrUnique(attrId, "tex:" + tex, IconSpec.texture(tex, w, h));
     }
 
-    private static boolean putAttrVector(String attrId, VaeIcon icon, int color) {
-        return putAttrUnique(attrId, "vec:" + icon.name(), IconSpec.vector(icon, color));
-    }
-
     private static boolean putNbtItem(String adapterId, String propertyKey, Item item) {
         if (item == null || item == Items.AIR) return false;
         ResourceLocation key = ForgeRegistries.ITEMS.getKey(item);
@@ -202,34 +197,23 @@ final class VaeAttributeIcons {
         gg.blit(TEX_DPS, x, y, size, size, 0, 0, 16, 16, 16, 16);
     }
 
-    /** Draws our 16x16 adventurer leather backpack pixel icon. */
-    static void drawBackpackIcon(GuiGraphics gg, int x, int y, int size) {
-        RenderSystem.enableBlend();
-        RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-        gg.blit(TEX_BACKPACK, x, y, size, size, 0, 0, 16, 16, 16, 16);
-    }
+    private enum Kind { ITEM, TEXTURE, HUD_HEART, HUD_ARMOR }
 
-    private enum Kind { ITEM, TEXTURE, HUD_HEART, HUD_ARMOR, VECTOR }
-
-    private record IconSpec(Kind kind, ItemStack stack, ResourceLocation tex, int tw, int th, VaeIcon icon, int color) {
+    private record IconSpec(Kind kind, ItemStack stack, ResourceLocation tex, int tw, int th) {
         static IconSpec item(ItemStack stack) {
-            return new IconSpec(Kind.ITEM, stack, null, 0, 0, null, 0);
+            return new IconSpec(Kind.ITEM, stack, null, 0, 0);
         }
 
         static IconSpec texture(ResourceLocation tex, int tw, int th) {
-            return new IconSpec(Kind.TEXTURE, ItemStack.EMPTY, tex, tw, th, null, 0);
+            return new IconSpec(Kind.TEXTURE, ItemStack.EMPTY, tex, tw, th);
         }
 
         static IconSpec hudHeart() {
-            return new IconSpec(Kind.HUD_HEART, ItemStack.EMPTY, GUI_ICONS, 256, 256, null, 0);
+            return new IconSpec(Kind.HUD_HEART, ItemStack.EMPTY, GUI_ICONS, 256, 256);
         }
 
         static IconSpec hudArmor() {
-            return new IconSpec(Kind.HUD_ARMOR, ItemStack.EMPTY, GUI_ICONS, 256, 256, null, 0);
-        }
-
-        static IconSpec vector(VaeIcon icon, int color) {
-            return new IconSpec(Kind.VECTOR, ItemStack.EMPTY, null, 0, 0, icon, color);
+            return new IconSpec(Kind.HUD_ARMOR, ItemStack.EMPTY, GUI_ICONS, 256, 256);
         }
 
         void draw(GuiGraphics gg, int x, int y, int size) {
@@ -258,7 +242,6 @@ final class VaeAttributeIcons {
                     RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
                     gg.blit(GUI_ICONS, x, y, size, size, 34, 9, 9, 9, 256, 256);
                 }
-                case VECTOR -> icon.draw(gg, x, y, size, color);
             }
         }
     }

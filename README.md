@@ -28,17 +28,13 @@ An in-game visual item attribute editor for Minecraft 1.20.1 Forge, featuring di
 
 ## 界面截图 / Screenshots
 
-| 主工作台（属性编辑与提示框预览） | 实时预览（修改前后对比） |
+| 装备编辑工作区（三栏校调台与实感检视） | 属性选择器（分类筛选与拼音检索） |
 | :---: | :---: |
-| ![Main Workbench](release/screenshots/01_workbench_edit.png) | ![Role Analysis](release/screenshots/02_workbench_role_analysis.png) |
+| ![Equipment Editor](release/screenshots/01_workbench_edit.png) | ![Attribute Picker](release/screenshots/02_attribute_picker.png) |
 
-| 属性选择器（分类与拼音检索） | 批量修改向导（范围筛选） |
+| 批量调校工作区（左栏筛选配置 + 右栏实时预览） | 规则账本工作区（批量 / 单品 / 模板 / 备份） |
 | :---: | :---: |
-| ![Attribute Picker](release/screenshots/03_attribute_picker.png) | ![Batch Scope](release/screenshots/04_batch_wizard_scope.png) |
-
-| 批量修改预览（变更前后对比） | 规则管理（批量 / 单品 / 备份 / 模板） |
-| :---: | :---: |
-| ![Batch Preview](release/screenshots/05_batch_wizard_preview.png) | ![Rule Manager](release/screenshots/06_rule_manager.png) |
+| ![Batch Studio](release/screenshots/03_batch_studio.png) | ![Rule Ledger](release/screenshots/04_rule_ledger.png) |
 
 ## 构建与测试 / Build & Test
 

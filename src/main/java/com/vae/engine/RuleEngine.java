@@ -49,10 +49,15 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class RuleEngine {
     private static final RuleEngine INSTANCE = new RuleEngine();
 
+    public static final int MOD_NONE = 0;
+    public static final int MOD_SINGLE = 1;
+    public static final int MOD_BATCH = 2;
+
     private volatile VaeRuleSet activeRules = new VaeRuleSet();
     private final Map<String, CompiledSlotPlan> slotCache = new ConcurrentHashMap<>();
     private final Map<String, List<NbtPropertyRule>> nbtCache = new ConcurrentHashMap<>();
-    private final Map<String, Boolean> modifiedItemIdCache = new ConcurrentHashMap<>();
+    private final Set<String> singleRuleItemIds = ConcurrentHashMap.newKeySet();
+    private final Map<String, Integer> itemModificationMaskCache = new ConcurrentHashMap<>();
     private volatile boolean hasAnyGlobalNbtRules = false;
     private volatile boolean hasEquipmentRules;
     private volatile long equipmentGeneration;
@@ -102,7 +107,8 @@ public final class RuleEngine {
     public synchronized void rebuildCaches() {
         slotCache.clear();
         nbtCache.clear();
-        modifiedItemIdCache.clear();
+        singleRuleItemIds.clear();
+        itemModificationMaskCache.clear();
         boolean anyNbt = false;
         boolean anyEquipment = false;
 
@@ -110,7 +116,7 @@ public final class RuleEngine {
             for (Map.Entry<String, ItemGlobalRule> e : activeRules.itemRules.entrySet()) {
                 ItemGlobalRule r = e.getValue();
                 if (r != null && r.enabled && !r.isEmpty()) {
-                    modifiedItemIdCache.put(e.getKey(), Boolean.TRUE);
+                    singleRuleItemIds.add(e.getKey());
                     anyEquipment |= r.slots != null && r.slots.values().stream()
                             .anyMatch(entries -> entries != null && !entries.isEmpty());
                     if (r.nbtProperties != null && !r.nbtProperties.isEmpty()) {
@@ -154,24 +160,34 @@ public final class RuleEngine {
     }
 
     public boolean isItemModified(Item item) {
+        return getItemModificationMask(item) != MOD_NONE;
+    }
+
+    public boolean hasSingleItemRule(Item item) {
         if (item == null) return false;
         ResourceLocation id = ForgeRegistries.ITEMS.getKey(item);
-        if (id == null) return false;
+        return id != null && singleRuleItemIds.contains(id.toString());
+    }
+
+    public int getItemModificationMask(Item item) {
+        if (item == null) return MOD_NONE;
+        ResourceLocation id = ForgeRegistries.ITEMS.getKey(item);
+        if (id == null) return MOD_NONE;
         String key = id.toString();
-        Boolean cached = modifiedItemIdCache.get(key);
+        Integer cached = itemModificationMaskCache.get(key);
         if (cached != null) return cached;
-        boolean matched = false;
+        int mask = singleRuleItemIds.contains(key) ? MOD_SINGLE : MOD_NONE;
         if (activeRules.batchRules != null && !activeRules.batchRules.isEmpty()) {
             ItemStack probe = new ItemStack(item);
             for (BatchRule br : activeRules.batchRules) {
                 if (br != null && br.enabled && matchesSelector(probe, br.selector)) {
-                    matched = true;
+                    mask |= MOD_BATCH;
                     break;
                 }
             }
         }
-        modifiedItemIdCache.put(key, matched);
-        return matched;
+        itemModificationMaskCache.put(key, mask);
+        return mask;
     }
 
     /** Called by ItemStackMaxDamageMixin; fast path when unmodified. */

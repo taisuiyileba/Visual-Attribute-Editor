@@ -284,17 +284,6 @@ public final class IronsSpellbooksCompatAdapter implements INbtCompatAdapter {
         }
     }
 
-    public List<String> getInscribedSpellSummary(ItemStack stack) {
-        List<String> out = new ArrayList<>();
-        SpellContainerState state = IronsSpellbooksBridge.readContainer(stack);
-        for (int i = 0; i < state.spells().size(); i++) {
-            SpellEntry sp = state.spells().get(i);
-            String name = IronsSpellbooksBridge.getSpellDisplayName(sp.spellId);
-            out.add("#" + (i + 1) + " " + name + " Lv." + sp.level);
-        }
-        return out;
-    }
-
     @Override
     public CompoundTag readFields(ItemStack stack, String propertyKey) {
         return IronsSpellbooksBridge.readRawContainerSnapshot(stack);
