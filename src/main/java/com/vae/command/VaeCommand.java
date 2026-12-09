@@ -16,6 +16,7 @@ import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -92,8 +93,12 @@ public final class VaeCommand {
                                 ctx.getSource().sendFailure(Component.literal("请先手持一件物品。"));
                                 return 0;
                             }
-                            boolean instRestored = InstanceNbtEditor.restoreInstanceSnapshot(held);
                             ResourceLocation id = ForgeRegistries.ITEMS.getKey(held.getItem());
+                            var restored = InstanceNbtEditor.restoreInstanceSnapshot(held);
+                            if (restored.stack() != held) {
+                                held = restored.stack();
+                                player.setItemSlot(EquipmentSlot.MAINHAND, held);
+                            }
                             if (id != null) {
                                 VaeRuleSet cur = RuleEngine.getInstance().getRuleSet();
                                 if (cur.itemRules.containsKey(id.toString())) {
@@ -109,7 +114,7 @@ public final class VaeCommand {
                             }
                             String message = InstanceNbtEditor.hasPendingNbtRollback(held)
                                     ? "§e[属性编辑器] 已还原可确认的修改。有 NBT 字段待处理，当前值和快照已保留。"
-                                    : "§a[属性编辑器] 已还原手持物品" + (instRestored ? "（含单件修改）" : "") + "。";
+                                    : "§a[属性编辑器] 已还原手持物品" + (restored.restored() ? "（含单件修改）" : "") + "。";
                             ctx.getSource().sendSuccess(() -> Component.literal(message), true);
                             return 1;
                         })))

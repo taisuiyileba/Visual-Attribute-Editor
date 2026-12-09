@@ -124,6 +124,60 @@ def save_receipt(path, receipt):
     temporary.replace(path)
 
 
+def format_update_changelog(markdown_changelog):
+    lines = []
+    for raw_line in markdown_changelog.splitlines()[1:]:
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith(('- ', '* ')):
+            line = line[2:].strip()
+        lines.append(line)
+    return '\n'.join(lines)
+
+
+def sync_updates_json(plan):
+    root = plan['root']
+    config = plan['config']
+    version = plan['version']
+    mc_version = config['minecraft']
+    release_type = plan['metadata']['releaseType']
+    updates_path = root / 'updates.json'
+    if updates_path.is_file():
+        data = json.loads(updates_path.read_text(encoding='utf-8'))
+    else:
+        data = {}
+
+    homepage = f"https://www.curseforge.com/minecraft/mc-mods/{config['slug']}"
+    existing_entries = data.get(mc_version)
+    if not isinstance(existing_entries, dict):
+        existing_entries = {}
+    new_entries = {version: format_update_changelog(plan['metadata']['changelog'])}
+    for old_ver, old_note in existing_entries.items():
+        if old_ver != version:
+            new_entries[old_ver] = old_note
+
+    promos = data.get('promos')
+    if not isinstance(promos, dict):
+        promos = {}
+    promos[f'{mc_version}-latest'] = version
+    if release_type == 'release':
+        promos[f'{mc_version}-recommended'] = version
+
+    ordered = {'homepage': homepage}
+    for key, value in data.items():
+        if key not in ('homepage', mc_version, 'promos'):
+            ordered[key] = value
+    ordered[mc_version] = new_entries
+    ordered['promos'] = promos
+
+    temporary = updates_path.with_suffix('.json.tmp')
+    temporary.write_text(json.dumps(ordered, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+    temporary.replace(updates_path)
+    print(f'Updated {updates_path.name} for {mc_version} -> {version} ({release_type}).')
+    return updates_path
+
+
 def upload(plan, token):
     config = plan['config']
     receipt_path = plan['root'] / 'release' / f"curseforge-{plan['version']}.json"
@@ -178,6 +232,7 @@ def main():
         sys.stdout.reconfigure(encoding='utf-8')
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--upload', action='store_true', help='Upload after validation; default only previews metadata')
+    parser.add_argument('--sync-updates', action='store_true', help='Sync Forge updates.json from CHANGELOG-<version>.md')
     parser.add_argument('--tokens', type=Path, help='BossesRiseDelight-compatible api_tokens.json; never copied or logged')
     parser.add_argument('--release-type', choices=['release', 'beta', 'alpha'],
                         help='Override CurseForge release type (defaults to curseforge.json or release)')
@@ -187,12 +242,16 @@ def main():
         'project_id': plan['config']['project_id'], 'jar': str(plan['jar']),
         'sha256': plan['sha256'], 'metadata': plan['metadata'],
     }, indent=2, ensure_ascii=False))
+    if args.sync_updates and not args.upload:
+        sync_updates_json(plan)
+        return
     if not args.upload:
-        print('Preview complete. Use --upload to publish this file.')
+        print('Preview complete. Use --upload to publish this file (or --sync-updates to refresh updates.json).')
         return
     token = load_token(args.tokens)
     validate_game_versions(plan, token)
     upload(plan, token)
+    sync_updates_json(plan)
 
 
 if __name__ == '__main__':

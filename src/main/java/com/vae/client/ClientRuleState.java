@@ -2,11 +2,13 @@ package com.vae.client;
 
 import com.vae.engine.RuleEngine;
 import com.vae.model.VaeRuleSet;
+import com.vae.network.SyncRulesS2CPacket.InstanceResult;
 import net.minecraft.client.Minecraft;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.BiConsumer;
 
 /**
  * Client-side synchronized state mirror, toast banner state, and active UI refresh hook.
@@ -17,12 +19,13 @@ public final class ClientRuleState {
     private static boolean canRedo = false;
     private static String toastMessage = "";
     private static long toastUntilMs = 0L;
-    private static Runnable onSyncListener = null;
+    private static BiConsumer<String, InstanceResult> onSyncListener = null;
 
     private ClientRuleState() {
     }
 
-    public static void onRulesSynced(String rulesJson, List<String> backups, boolean undo, boolean redo, String toast) {
+    public static void onRulesSynced(String rulesJson, List<String> backups, boolean undo, boolean redo,
+                                     String toast, InstanceResult instanceResult) {
         if (Minecraft.getInstance().getSingleplayerServer() == null) {
             RuleEngine.getInstance().setRuleSet(VaeRuleSet.fromJson(rulesJson));
         }
@@ -33,7 +36,7 @@ public final class ClientRuleState {
             showToast(toast);
         }
         if (onSyncListener != null) {
-            onSyncListener.run();
+            onSyncListener.accept(toast, instanceResult);
         }
     }
 
@@ -61,7 +64,7 @@ public final class ClientRuleState {
         return canRedo;
     }
 
-    public static void setOnSyncListener(Runnable listener) {
+    public static void setOnSyncListener(BiConsumer<String, InstanceResult> listener) {
         onSyncListener = listener;
     }
 }

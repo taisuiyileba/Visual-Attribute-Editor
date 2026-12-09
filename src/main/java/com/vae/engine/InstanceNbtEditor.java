@@ -1,6 +1,8 @@
 package com.vae.engine;
 
 import com.vae.VisualAttributeEditor;
+import com.vae.compat.enchantment.EnchantmentCompatAdapter;
+import com.vae.compat.enchantment.EnchantmentRuleData;
 import com.vae.engine.NbtEditHistory.Property;
 import com.vae.model.AttributeOperationMode;
 import com.vae.model.AttributeRuleEntry;
@@ -12,13 +14,17 @@ import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.EnchantedBookItem;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraftforge.registries.ForgeRegistries;
 
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -36,7 +42,10 @@ public final class InstanceNbtEditor {
     private static final String TAG_GLOBAL_NBT_FIELDS = "vae_global_nbt_fields";
     private static final String TAG_GLOBAL_NBT_SESSION = "vae_global_nbt_session";
     private static final String INSTANCE_FIELDS = "nbt_fields";
+    private static final String BOOK_CONVERSION = "book_conversion";
     private static final String LEGACY_INSTANCE_ADAPTERS = "adapters";
+    private static final Property ENCHANTMENTS = new Property(
+            EnchantmentCompatAdapter.ADAPTER_ID, EnchantmentCompatAdapter.PROP_ENCHANTMENTS);
     private static final Set<Property> REPORTED_CONFLICTS = new HashSet<>();
     private static long globalNbtSession = ThreadLocalRandom.current().nextLong();
 
@@ -73,10 +82,73 @@ public final class InstanceNbtEditor {
         REPORTED_CONFLICTS.clear();
     }
 
-    /**
-     * Applies a complete set of edits for a specific slot + optional NBT property rules to one concrete ItemStack.
-     */
-    public static boolean applyInstanceEdits(
+    public enum EditStatus { APPLIED, FAILED, STACKED_BOOK }
+
+    public record EditResult(ItemStack stack, EditStatus status) {}
+
+    public record RestoreResult(ItemStack stack, boolean restored) {}
+
+    /** An enchantment edit is committed as a unit, including any conversion of the original book. */
+    public static EditResult applyInstanceEdits(
+            ItemStack stack,
+            SlotTarget slot,
+            List<AttributeRuleEntry> entries,
+            List<NbtPropertyRule> nbtRules
+    ) {
+        if (stack.isEmpty()) return new EditResult(stack, EditStatus.FAILED);
+        boolean editsEnchantments = false;
+        boolean convertBook = false;
+        if (nbtRules != null) {
+            for (NbtPropertyRule rule : nbtRules) {
+                if (!EnchantmentCompatAdapter.isEnchantmentRule(rule)) continue;
+                EnchantmentRuleData data = EnchantmentRuleData.fromJson(rule.stringValue);
+                if (data == null || !"SET".equals(rule.mode) || editsEnchantments) {
+                    return new EditResult(stack, EditStatus.FAILED);
+                }
+                editsEnchantments = true;
+                convertBook = stack.is(Items.BOOK) && !data.enchantments.isEmpty();
+            }
+        }
+        if (convertBook && stack.getCount() != 1) return new EditResult(stack, EditStatus.STACKED_BOOK);
+        ItemStack target = stack;
+        if (convertBook) target = convertToEnchantedBook(stack);
+        else if (editsEnchantments) target = stack.copy();
+        return applyRules(target, slot, entries, nbtRules)
+                ? new EditResult(target, EditStatus.APPLIED) : new EditResult(stack, EditStatus.FAILED);
+    }
+
+    private static ItemStack convertToEnchantedBook(ItemStack book) {
+        ItemStack converted = withBookType(book, Items.ENCHANTED_BOOK);
+        CompoundTag snap = snapshot(converted);
+        CompoundTag root = converted.getTag();
+        String storedEnchantments = EnchantedBookItem.TAG_STORED_ENCHANTMENTS;
+        CompoundTag conversion = new CompoundTag();
+        Tag previousStored = root.get(storedEnchantments);
+        if (previousStored != null) conversion.put(storedEnchantments, previousStored);
+        CompoundTag priorEdit = snap.getCompound(INSTANCE_FIELDS)
+                .getCompound(ENCHANTMENTS.adapterId()).getCompound(ENCHANTMENTS.key());
+        Tag original = NbtEditHistory.moveFieldHistory(priorEdit, ItemStack.TAG_ENCH,
+                storedEnchantments, root.get(ItemStack.TAG_ENCH));
+        if (original != null) conversion.put(ItemStack.TAG_ENCH, original.copy());
+        snap.put(BOOK_CONVERSION, conversion);
+        moveTag(root, ItemStack.TAG_ENCH, storedEnchantments);
+        return converted;
+    }
+
+    private static ItemStack withBookType(ItemStack stack, Item item) {
+        CompoundTag serialized = stack.save(new CompoundTag());
+        serialized.putString("id", ForgeRegistries.ITEMS.getKey(item).toString());
+        return ItemStack.of(serialized);
+    }
+
+    private static void moveTag(CompoundTag root, String source, String target) {
+        Tag value = root.get(source);
+        root.remove(source);
+        if (value == null) root.remove(target);
+        else root.put(target, value);
+    }
+
+    private static boolean applyRules(
             ItemStack stack,
             SlotTarget slot,
             List<AttributeRuleEntry> entries,
@@ -219,8 +291,13 @@ public final class InstanceNbtEditor {
     }
 
     /** Restores the recorded instance changes. Fields with conflicts remain available for review. */
-    public static boolean restoreInstanceSnapshot(ItemStack stack) {
-        if (!hasInstanceSnapshot(stack)) return false;
+    public static RestoreResult restoreInstanceSnapshot(ItemStack stack) {
+        if (!hasInstanceSnapshot(stack)) return new RestoreResult(stack, false);
+        boolean convertedBook = stack.getTag().getCompound(TAG_SNAPSHOT).contains(BOOK_CONVERSION, Tag.TAG_COMPOUND);
+        return restoreSnapshot(convertedBook ? stack.copy() : stack);
+    }
+
+    private static RestoreResult restoreSnapshot(ItemStack stack) {
         CompoundTag root = stack.getTag();
         CompoundTag snap = root.getCompound(TAG_SNAPSHOT);
 
@@ -238,12 +315,24 @@ public final class InstanceNbtEditor {
         fields.entrySet().removeIf(entry -> restoreProperty(stack, entry.getKey(), entry.getValue()));
         putOrRemove(snap, INSTANCE_FIELDS, NbtEditHistory.write(fields));
 
+        CompoundTag conversion = snap.getCompound(BOOK_CONVERSION);
+        String storedEnchantments = EnchantedBookItem.TAG_STORED_ENCHANTMENTS;
+        boolean restoreBookType = snap.contains(BOOK_CONVERSION, Tag.TAG_COMPOUND)
+                && stack.is(Items.ENCHANTED_BOOK) && !fields.containsKey(ENCHANTMENTS)
+                && !root.contains(ItemStack.TAG_ENCH)
+                && Objects.equals(root.get(storedEnchantments), conversion.get(ItemStack.TAG_ENCH));
+        if (restoreBookType) {
+            moveTag(root, storedEnchantments, ItemStack.TAG_ENCH);
+            Tag previousStored = conversion.get(storedEnchantments);
+            if (previousStored != null) root.put(storedEnchantments, previousStored);
+            snap.remove(BOOK_CONVERSION);
+        }
         if (snap.getCompound(LEGACY_INSTANCE_ADAPTERS).isEmpty()) snap.remove(LEGACY_INSTANCE_ADAPTERS);
         if (snap.isEmpty()) root.remove(TAG_SNAPSHOT);
         root.remove(TAG_INSTANCE_LOCKED);
         root.remove(TAG_GLOBAL_NBT_REV);
         if (root.isEmpty()) stack.setTag(null);
-        return true;
+        return new RestoreResult(restoreBookType ? withBookType(stack, Items.BOOK) : stack, true);
     }
 
     public static boolean hasPendingNbtRollback(ItemStack stack) {
@@ -251,6 +340,7 @@ public final class InstanceNbtEditor {
         if (root == null) return false;
         CompoundTag snap = root.getCompound(TAG_SNAPSHOT);
         return !snap.getCompound(LEGACY_INSTANCE_ADAPTERS).isEmpty()
+                || snap.contains(BOOK_CONVERSION, Tag.TAG_COMPOUND)
                 || !root.getCompound(TAG_LEGACY_GLOBAL_NBT_SNAP).isEmpty()
                 || NbtEditHistory.hasPending(NbtEditHistory.read(snap.getCompound(INSTANCE_FIELDS)))
                 || NbtEditHistory.hasPending(NbtEditHistory.read(root.getCompound(TAG_GLOBAL_NBT_FIELDS)));

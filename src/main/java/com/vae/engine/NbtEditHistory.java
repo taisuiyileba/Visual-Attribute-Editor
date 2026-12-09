@@ -101,10 +101,7 @@ final class NbtEditHistory {
             Tag next = written.get(name);
             if (Objects.equals(previous, next)) continue;
 
-            CompoundTag earlier = fields.getCompound(name);
-            // A deliberate new edit after gameplay changed this field starts from the live value.
-            Tag original = !earlier.isEmpty() && Objects.equals(previous, earlier.get("written"))
-                    ? earlier.get("original") : previous;
+            Tag original = originalValue(fields.getCompound(name), previous);
             if (Objects.equals(original, next)) {
                 fields.remove(name);
                 continue;
@@ -146,5 +143,24 @@ final class NbtEditHistory {
 
     static boolean hasPending(Map<Property, CompoundTag> entries) {
         return entries.values().stream().anyMatch(entry -> entry.getBoolean("pending"));
+    }
+
+    /** Moves earlier edits to their new tag and returns the value that should be restored. */
+    @Nullable
+    static Tag moveFieldHistory(CompoundTag entry, String from, String to, @Nullable Tag current) {
+        CompoundTag fields = entry.getCompound("fields");
+        CompoundTag earlier = fields.getCompound(from);
+        if (!earlier.isEmpty()) {
+            fields.remove(from);
+            fields.put(to, earlier);
+        }
+        return originalValue(earlier, current);
+    }
+
+    @Nullable
+    private static Tag originalValue(CompoundTag earlier, @Nullable Tag current) {
+        // A deliberate new edit after gameplay changed this field starts from the live value.
+        return !earlier.isEmpty() && Objects.equals(current, earlier.get("written"))
+                ? earlier.get("original") : current;
     }
 }

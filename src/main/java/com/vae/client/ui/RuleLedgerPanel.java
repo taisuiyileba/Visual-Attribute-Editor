@@ -1,6 +1,9 @@
 package com.vae.client.ui;
 
 import com.vae.client.ClientRuleState;
+import com.vae.compat.enchantment.EnchantmentBridge;
+import com.vae.compat.enchantment.EnchantmentCompatAdapter;
+import com.vae.compat.enchantment.EnchantmentRuleData;
 import com.vae.compat.irons.IronsSpellbooksBridge;
 import com.vae.compat.irons.IronsSpellbooksCompatAdapter;
 import com.vae.compat.irons.SpellBindingRuleData;
@@ -734,7 +737,10 @@ final class RuleLedgerPanel {
             }
         }
         for (NbtPropertyRule nr : p.nbtEntries) {
-            if (IronsSpellbooksCompatAdapter.ADAPTER_ID.equals(nr.adapterId)
+            if (EnchantmentCompatAdapter.ADAPTER_ID.equals(nr.adapterId)
+                    && EnchantmentCompatAdapter.PROP_ENCHANTMENTS.equals(nr.propertyKey)) {
+                parts.add(formatEnchantRuleSummary(nr.stringValue));
+            } else if (IronsSpellbooksCompatAdapter.ADAPTER_ID.equals(nr.adapterId)
                     && IronsSpellbooksCompatAdapter.PROP_SPELL_BINDINGS.equals(nr.propertyKey)) {
                 parts.add(formatSpellRuleSummary(nr.stringValue));
             } else {
@@ -742,6 +748,17 @@ final class RuleLedgerPanel {
             }
         }
         return parts.isEmpty() ? "空模板" : String.join(" · ", parts);
+    }
+
+    private static String formatEnchantRuleSummary(String json) {
+        EnchantmentRuleData d = EnchantmentRuleData.fromJson(json);
+        if (d == null) return "附魔配置";
+        if (d.enchantments.isEmpty()) return "清空附魔";
+        var first = d.enchantments.get(0);
+        String firstName = EnchantmentBridge.getDisplayName(first.enchantmentId) + " "
+                + EnchantmentRuleData.formatLevel(first.level);
+        if (d.enchantments.size() == 1) return "附魔: " + firstName;
+        return "附魔: " + firstName + " 等" + d.enchantments.size() + "项";
     }
 
     private static String formatSpellRuleSummary(String json) {

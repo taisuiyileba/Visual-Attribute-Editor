@@ -6,6 +6,11 @@ import com.vae.compat.CompatManager;
 import com.vae.compat.INbtCompatAdapter;
 import com.vae.compat.NbtPropertyDef;
 import com.vae.compat.curios.CuriosBridge;
+import com.vae.compat.enchantment.EnchantmentBridge;
+import com.vae.compat.enchantment.EnchantmentBridge.EnchantmentInfo;
+import com.vae.compat.enchantment.EnchantmentCompatAdapter;
+import com.vae.compat.enchantment.EnchantmentRuleData;
+import com.vae.compat.enchantment.EnchantmentRuleData.EnchantmentEntry;
 import com.vae.compat.irons.IronsSpellbooksBridge;
 import com.vae.compat.irons.IronsSpellbooksBridge.SpellContainerState;
 import com.vae.compat.irons.IronsSpellbooksBridge.SpellInfo;
@@ -121,6 +126,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
     private long tooltipSince;
 
     private int boundInventorySlot = -999;
+    private int boundMainHandIndex = -1;
     private String boundCurioSlotId = "";
     private int boundCurioSlotIndex = -1;
     private ItemStack selectedStack = new ItemStack(Items.DIAMOND_SWORD);
@@ -143,6 +149,10 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
     // Center editor draft state
     private final List<EditableAttrRow> attrRows = new ArrayList<>();
     private final List<EditableNbtRow> nbtRows = new ArrayList<>();
+    private List<EnchantmentEntry> origEnchants = List.of();
+    @Nullable
+    private EditableEnchantDraft enchantDraft;
+    private boolean enchantsCollapsed = false;
     @Nullable
     private SpellContainerState origSpellState;
     @Nullable
@@ -165,11 +175,15 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
 
     @Nullable
     private EditBox inlineNumberBox;
+    private InlineTargetKind inlineKind = InlineTargetKind.NONE;
     private int inlineRowIndex = -1;
+    private InlineTargetKind pendingInlineKind = InlineTargetKind.NONE;
     private int pendingInlineOpenIdx = -1;
 
     private int draftChanges;
     private String awaitingSave;
+    @Nullable
+    private UUID instanceRequestId;
     private long saveStarted;
     @Nullable
     private Runnable pendingAfterSave;
@@ -200,6 +214,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
     private final List<ButtonRect> analysisButtons = new ArrayList<>();
     private final List<ButtonRect> popupButtons = new ArrayList<>();
     private final List<RowHitZone> activeRowZones = new ArrayList<>();
+    private final List<EnchantRowHitZone> activeEnchantZones = new ArrayList<>();
     private final List<SpellRowHitZone> activeSpellZones = new ArrayList<>();
 
     private MainWorkbenchScreen(ItemStack initialStack, int invSlot, String curioSlotId, int curioSlotIndex,
@@ -287,25 +302,37 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         }
         refreshBrowserEntries();
 
-        ClientRuleState.setOnSyncListener(() -> {
+        ClientRuleState.setOnSyncListener((toast, instanceResult) -> {
             if (this.minecraft == null || this.minecraft.screen != this) return;
             refreshBrowserEntries();
             analysis.invalidate();
-            boolean saved = awaitingSave != null && awaitingSave.equals(ClientRuleState.getActiveToast());
+            boolean saved;
+            if (instanceResult != null) {
+                if (!instanceResult.requestId().equals(instanceRequestId)) return;
+                instanceRequestId = null;
+                saved = !instanceResult.stack().isEmpty();
+                if (!saved) {
+                    awaitingSave = null;
+                    pendingAfterSave = null;
+                    return;
+                }
+            } else {
+                saved = instanceRequestId == null && awaitingSave != null && awaitingSave.equals(toast);
+            }
             if (saved) awaitingSave = null;
+            if (saved || (draftChanges == 0 && inlineNumberBox == null && awaitingSave == null)) {
+                if (instanceResult != null) {
+                    setSelectedStack(instanceResult.stack(), activeSlot);
+                } else if (instanceMode) {
+                    ItemStack refreshed = resolveClientBoundStack();
+                    if (!refreshed.isEmpty() && refreshed.is(selectedStack.getItem())) selectedStack = refreshed.copy();
+                }
+                reloadEditorRows();
+            }
             if (saved && pendingAfterSave != null) {
                 Runnable next = pendingAfterSave;
                 pendingAfterSave = null;
-                draftChanges = 0;
                 next.run();
-                return;
-            }
-            if (saved || (draftChanges == 0 && inlineNumberBox == null && awaitingSave == null)) {
-                ItemStack refreshed = resolveClientBoundStack();
-                if (instanceMode && !refreshed.isEmpty() && refreshed.is(selectedStack.getItem())) {
-                    selectedStack = refreshed.copy();
-                }
-                reloadEditorRows();
             }
         });
     }
@@ -366,6 +393,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         bottomButtons.clear();
         popupButtons.clear();
         activeRowZones.clear();
+        activeEnchantZones.clear();
         activeSpellZones.clear();
     }
 
@@ -375,18 +403,25 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
 
     private void selectItem(ItemStack stack, int invSlot, String curioSlotId, int curioSlotIndex, @Nullable SlotTarget preferredSlot) {
         if (stack == null || stack.isEmpty()) return;
-        this.selectedStack = stack.copy();
         this.boundInventorySlot = invSlot;
+        LocalPlayer player = Minecraft.getInstance().player;
+        this.boundMainHandIndex = invSlot == EditInstanceStackC2SPacket.SLOT_MAINHAND && player != null
+                ? player.getInventory().selected : -1;
         this.boundCurioSlotId = curioSlotId != null ? curioSlotId : "";
         this.boundCurioSlotIndex = curioSlotIndex;
         if (!hasBoundLiveStack()) this.instanceMode = false;
+        setSelectedStack(stack, preferredSlot);
+        this.editorScroll = 0;
+        closeInlineBox(false);
+        reloadEditorRows();
+    }
+
+    private void setSelectedStack(ItemStack stack, @Nullable SlotTarget preferredSlot) {
+        this.selectedStack = stack.copy();
         ResourceLocation id = ForgeRegistries.ITEMS.getKey(stack.getItem());
         this.selectedItemId = id != null ? id.toString() : "minecraft:air";
         this.activeSlot = preferredSlot != null ? preferredSlot : ItemClassifier.resolveDefaultSlot(this.selectedStack);
         this.availableSlots = ItemClassifier.getAvailableSlotsFor(this.selectedStack);
-        this.editorScroll = 0;
-        closeInlineBox(false);
-        reloadEditorRows();
     }
 
     private ItemStack resolveClientBoundStack() {
@@ -395,7 +430,9 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         if (!boundCurioSlotId.isEmpty() && boundCurioSlotIndex >= 0) {
             return CuriosBridge.getEquippedCurioStack(p, boundCurioSlotId, boundCurioSlotIndex);
         }
-        if (boundInventorySlot == EditInstanceStackC2SPacket.SLOT_MAINHAND) return p.getMainHandItem();
+        if (boundInventorySlot == EditInstanceStackC2SPacket.SLOT_MAINHAND) {
+            return p.getInventory().selected == boundMainHandIndex ? p.getMainHandItem() : ItemStack.EMPTY;
+        }
         if (boundInventorySlot == EditInstanceStackC2SPacket.SLOT_OFFHAND) return p.getOffhandItem();
         if (boundInventorySlot >= 0 && boundInventorySlot < p.getInventory().getContainerSize()) {
             return p.getInventory().getItem(boundInventorySlot);
@@ -715,6 +752,16 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
             }
         }
 
+        if (instanceMode) {
+            origEnchants = EnchantmentBridge.readEnchantments(selectedStack);
+            enchantDraft = EditableEnchantDraft.fromEntries(origEnchants);
+            enchantsCollapsed = origEnchants.isEmpty() && attrRows.size() >= 4;
+        } else {
+            origEnchants = List.of();
+            enchantDraft = null;
+            enchantsCollapsed = true;
+        }
+
         savedRawIronsRules = List.of();
         if (IronsSpellbooksBridge.isLoaded()) {
             ItemStack baseProbe = instanceMode ? selectedStack.copy() : new ItemStack(selectedStack.getItem());
@@ -772,7 +819,8 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         for (EditableAttrRow r : attrRows) aCopy.add(r.copy());
         List<EditableNbtRow> nCopy = new ArrayList<>(nbtRows.size());
         for (EditableNbtRow r : nbtRows) nCopy.add(r.copy());
-        return new DraftSnapshot(aCopy, nCopy, spellDraft != null ? spellDraft.copy() : null);
+        return new DraftSnapshot(aCopy, nCopy, spellDraft != null ? spellDraft.copy() : null,
+                enchantDraft != null ? enchantDraft.copy() : null);
     }
 
     private void restoreDraftSnapshot(DraftSnapshot snap) {
@@ -783,6 +831,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         nbtRows.clear();
         for (EditableNbtRow r : snap.nbts()) nbtRows.add(r.copy());
         spellDraft = snap.spells() != null ? snap.spells().copy() : null;
+        enchantDraft = snap.enchants() != null ? snap.enchants().copy() : null;
         updateDraft();
     }
 
@@ -831,7 +880,10 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         Set<String> keys = new LinkedHashSet<>(loadedRows.keySet());
         keys.addAll(current.keySet());
         int spellDiff = (spellDraft != null && !Objects.equals(loadedSpellSig, spellDraft.signature())) ? 1 : 0;
-        draftChanges = (int) keys.stream().filter(key -> !Objects.equals(loadedRows.get(key), current.get(key))).count() + spellDiff;
+        int enchantDiff = (instanceMode && enchantDraft != null)
+                ? EnchantmentRuleData.countDiffs(origEnchants, enchantDraft.entries) : 0;
+        draftChanges = (int) keys.stream().filter(key -> !Objects.equals(loadedRows.get(key), current.get(key))).count()
+                + spellDiff + enchantDiff;
         analysis.invalidate();
         rebuildEditorLines();
     }
@@ -866,6 +918,18 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
             }
         }
 
+        if (instanceMode && enchantDraft != null) {
+            editorLines.add(new EditorLine(LineType.ENCHANT_HEADER, null, -1, enchantDraft.entries.size()));
+            if (!enchantsCollapsed) {
+                if (enchantDraft.entries.isEmpty()) {
+                    editorLines.add(new EditorLine(LineType.ENCHANT_EMPTY, null, -1, 0));
+                } else {
+                    for (int i = 0; i < enchantDraft.entries.size(); i++) {
+                        editorLines.add(new EditorLine(LineType.ENCHANT_ROW, null, i, 0));
+                    }
+                }
+            }
+        }
         if (spellDraft != null) {
             editorLines.add(new EditorLine(LineType.SPELL_HEADER, null, -1, spellDraft.spells.size()));
             if (!spellsCollapsed) {
@@ -897,6 +961,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         else if (workspace == Workspace.LEDGER) ruleLedger.tick();
         if (awaitingSave != null && System.currentTimeMillis() - saveStarted >= SYNC_TIMEOUT_MS) {
             awaitingSave = null;
+            instanceRequestId = null;
             pendingAfterSave = null;
             ClientRuleState.showToast("未收到保存确认，草稿仍保留");
         }
@@ -931,6 +996,10 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                 list.add(NbtPropertyRule.setNumber(nr.def.adapterId(), nr.def.key(), nr.numValue));
             }
         }
+        if (instanceMode && enchantDraft != null
+                && EnchantmentRuleData.countDiffs(origEnchants, enchantDraft.entries) > 0) {
+            list.add(enchantDraft.toRule());
+        }
         if (spellDraft != null && spellDraft.modified) {
             boolean unchangedFromSaved = !instanceMode && !savedRawIronsRules.isEmpty()
                     && Objects.equals(loadedSpellSig, spellDraft.signature());
@@ -960,42 +1029,45 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         List<NbtPropertyRule> nbtRules = collectCandidateNbtRules();
 
         if (instanceMode && hasBoundLiveStack()) {
-            awaitingSave = "已成功修改此件物品的属性";
-            if (!boundCurioSlotId.isEmpty() && boundCurioSlotIndex >= 0) {
-                VaeNetwork.sendToServer(EditInstanceStackC2SPacket.forCurio(boundCurioSlotId, boundCurioSlotIndex, activeSlot, entries, nbtRules, false));
-            } else {
-                VaeNetwork.sendToServer(new EditInstanceStackC2SPacket(boundInventorySlot, activeSlot, entries, nbtRules, false));
-            }
-        } else {
-            awaitingSave = "已保存全局属性规则: " + selectedItemId;
-            ItemGlobalRule existing = RuleEngine.getInstance().getRuleSet().itemRules.get(selectedItemId);
-            ItemGlobalRule next = existing != null ? existing.copy() : new ItemGlobalRule(selectedItemId);
-            if (entries.isEmpty()) next.slots.remove(activeSlot.getId());
-            else next.slots.put(activeSlot.getId(), entries);
-            next.nbtProperties.removeIf(rule -> nbtRows.stream().anyMatch(row ->
-                    row.def.adapterId().equals(rule.adapterId) && row.def.key().equals(rule.propertyKey)));
-            boolean spellDraftChanged = spellDraft != null && !Objects.equals(loadedSpellSig, spellDraft.signature());
-            if (spellDraft != null && (spellDraft.modified || spellDraftChanged)) {
-                next.nbtProperties.removeIf(rule -> IronsSpellbooksCompatAdapter.ADAPTER_ID.equals(rule.adapterId));
-            }
-            next.nbtProperties.addAll(nbtRules);
-            VaeNetwork.sendToServer(new SaveGlobalRuleC2SPacket(selectedItemId, next.isEmpty() ? null : next));
+            sendInstanceEdit(entries, nbtRules, false);
+            return;
         }
+        awaitingSave = "已保存全局属性规则: " + selectedItemId;
+        ItemGlobalRule existing = RuleEngine.getInstance().getRuleSet().itemRules.get(selectedItemId);
+        ItemGlobalRule next = existing != null ? existing.copy() : new ItemGlobalRule(selectedItemId);
+        if (entries.isEmpty()) next.slots.remove(activeSlot.getId());
+        else next.slots.put(activeSlot.getId(), entries);
+        next.nbtProperties.removeIf(rule -> nbtRows.stream().anyMatch(row ->
+                row.def.adapterId().equals(rule.adapterId) && row.def.key().equals(rule.propertyKey)));
+        boolean spellDraftChanged = spellDraft != null && !Objects.equals(loadedSpellSig, spellDraft.signature());
+        if (spellDraft != null && (spellDraft.modified || spellDraftChanged)) {
+            next.nbtProperties.removeIf(rule -> IronsSpellbooksCompatAdapter.ADAPTER_ID.equals(rule.adapterId));
+        }
+        next.nbtProperties.addAll(nbtRules);
+        VaeNetwork.sendToServer(new SaveGlobalRuleC2SPacket(selectedItemId, next.isEmpty() ? null : next));
         saveStarted = System.currentTimeMillis();
     }
 
     private void resetCurrentItem() {
         closeInlineBox(false);
-        reloadEditorRows();
         if (instanceMode && hasBoundLiveStack()) {
-            if (!boundCurioSlotId.isEmpty() && boundCurioSlotIndex >= 0) {
-                VaeNetwork.sendToServer(EditInstanceStackC2SPacket.forCurio(boundCurioSlotId, boundCurioSlotIndex, activeSlot, List.of(), List.of(), true));
-            } else {
-                VaeNetwork.sendToServer(new EditInstanceStackC2SPacket(boundInventorySlot, activeSlot, List.of(), List.of(), true));
-            }
+            sendInstanceEdit(List.of(), List.of(), true);
         } else {
+            reloadEditorRows();
             VaeNetwork.sendToServer(new ResetRulesC2SPacket(ResetRulesC2SPacket.Action.RESET_SINGLE_ITEM, selectedItemId));
         }
+    }
+
+    private void sendInstanceEdit(List<AttributeRuleEntry> entries, List<NbtPropertyRule> nbtRules, boolean restore) {
+        instanceRequestId = UUID.randomUUID();
+        EditInstanceStackC2SPacket packet = !boundCurioSlotId.isEmpty() && boundCurioSlotIndex >= 0
+                ? EditInstanceStackC2SPacket.forCurio(instanceRequestId, boundCurioSlotId, boundCurioSlotIndex,
+                        selectedStack, activeSlot, entries, nbtRules, restore)
+                : new EditInstanceStackC2SPacket(instanceRequestId, boundInventorySlot, boundMainHandIndex,
+                        selectedStack, activeSlot, entries, nbtRules, restore);
+        awaitingSave = restore ? EditInstanceStackC2SPacket.RESTORED : EditInstanceStackC2SPacket.SAVED;
+        saveStarted = System.currentTimeMillis();
+        VaeNetwork.sendToServer(packet);
     }
 
     private void applyWholeItemMultiplier(double mult) {
@@ -1073,6 +1145,20 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         boolean spellPresetApplied = false;
         for (NbtPropertyRule rule : preset.nbtEntries) {
             if (rule == null || rule.mode == null) continue;
+            if (EnchantmentCompatAdapter.ADAPTER_ID.equals(rule.adapterId)
+                    && EnchantmentCompatAdapter.PROP_ENCHANTMENTS.equals(rule.propertyKey)) {
+                if (instanceMode && enchantDraft != null) {
+                    EnchantmentRuleData data = EnchantmentRuleData.fromJson(rule.stringValue);
+                    if (data != null) {
+                        enchantDraft.entries.clear();
+                        for (EnchantmentEntry e : data.enchantments) {
+                            enchantDraft.entries.add(e.copy());
+                        }
+                        enchantsCollapsed = false;
+                    }
+                }
+                continue;
+            }
             if (IronsSpellbooksCompatAdapter.ADAPTER_ID.equals(rule.adapterId) && spellDraft != null) {
                 if (spellProbe == null) {
                     spellProbe = new ItemStack(selectedStack.getItem());
@@ -1603,7 +1689,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                 instanceMode, VaeDrawHelper.ButtonTone.PURPLE_SELECTED, instHov, canInstance);
         if (instHov) {
             tip.add(canInstance
-                    ? "仅此一件：只改背包/手中这一件，不影响其他同类装备"
+                    ? "仅此一件：只改背包/手中这一件（支持属性、附魔与单件NBT），不影响其他同类装备"
                     : "需从左侧「我的装备」选择或悬停背包物品按 Alt+E 才可单件修改");
         }
 
@@ -1679,6 +1765,20 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                 presetHov && awaitingSave == null, awaitingSave == null);
         if (presetHov) tip.add("套用内置或自建配装模板");
 
+        if (instanceMode && enchantDraft != null) {
+            int enchBtnX = x + addW + 4;
+            int freeW = presetX - enchBtnX - 4;
+            if (freeW >= 24) {
+                int enchBtnW = freeW >= 74 ? 72 : (freeW >= 50 ? 48 : 22);
+                String enchBtnLbl = enchBtnW >= 70 ? "添加附魔" : (enchBtnW >= 44 ? "附魔" : "");
+                boolean enchHov = VaeDrawHelper.hit(mx, my, enchBtnX, barY, enchBtnW, 19);
+                action(gg, headerButtons, "enchant:add", enchBtnX, barY, enchBtnW, 19, enchBtnLbl, VaeIcon.SPARKLE,
+                        awaitingSave == null && enchHov ? VaeDrawHelper.ButtonTone.PURPLE_SELECTED : VaeDrawHelper.ButtonTone.STONE,
+                        awaitingSave == null ? (enchHov ? VaeTheme.TEXT_PRIMARY : VaeTheme.ACCENT_PURPLE) : VaeTheme.TEXT_DISABLED,
+                        awaitingSave == null, mx, my, tip, "为此件物品添加附魔（支持原版与所有模组附魔、自定义等级）");
+            }
+        }
+
         editorListTop = barY + 23;
         editorListBottom = bodyY + bodyH - 2;
         renderEditorRows(gg, x, w, mx, my, partialTick, tip);
@@ -1742,6 +1842,9 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                 }
                 case ATTR_ROW -> renderAttributeRow(gg, attrRows.get(line.index()), line.index(), innerX, rowY, rowW, i, mx, localMy, tip);
                 case NBT_ROW -> renderNbtRow(gg, nbtRows.get(line.index()), line.index(), innerX, rowY, rowW, i, mx, localMy, tip);
+                case ENCHANT_HEADER -> renderEnchantHeader(gg, innerX, rowY, rowW, clippedY, mx, localMy, tip);
+                case ENCHANT_EMPTY -> renderEnchantEmpty(gg, innerX, rowY, rowW, clippedY, mx, localMy, tip);
+                case ENCHANT_ROW -> renderEnchantRow(gg, enchantDraft.entries.get(line.index()), line.index(), innerX, rowY, rowW, clippedY, mx, localMy, tip);
                 case SPELL_HEADER -> renderSpellHeader(gg, innerX, rowY, rowW, clippedY, mx, localMy, tip);
                 case SPELL_CONTROLS -> renderSpellControls(gg, innerX, rowY, rowW, clippedY, mx, localMy, tip);
                 case SPELL_ROW -> renderSpellRow(gg, spellDraft.spells.get(line.index()), line.index(), innerX, rowY, rowW, clippedY, mx, localMy, tip);
@@ -1753,10 +1856,12 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         disableScaledScissor(gg);
 
         // Process any deferred Tab-jump inline box opening now that row hit zones are freshly laid out
-        if (pendingInlineOpenIdx != -1) {
-            int target = pendingInlineOpenIdx;
+        if (pendingInlineKind != InlineTargetKind.NONE && pendingInlineOpenIdx != -1) {
+            InlineTargetKind targetKind = pendingInlineKind;
+            int targetIdx = pendingInlineOpenIdx;
+            pendingInlineKind = InlineTargetKind.NONE;
             pendingInlineOpenIdx = -1;
-            openInlineBoxForEncodedIndex(target);
+            openInlineBoxForTarget(targetKind, targetIdx);
         }
 
         editorScrollbar.draw(gg, innerX + innerW - VaeScrollbar.BAR_WIDTH, innerY, innerH,
@@ -1846,7 +1951,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                 }
             }
             rowButton(gg, minusX, cy, STEPPER_W, "−", VaeTheme.TEXT_SECONDARY, mx, my);
-            if (inlineRowIndex != index) {
+            if (!(inlineKind == InlineTargetKind.ATTR && inlineRowIndex == index)) {
                 boolean valHov = VaeDrawHelper.hit(mx, my, valX, cy, valW, ROW_CONTROL_H);
                 VaeDrawHelper.drawInputCell(gg, valX, cy, valW, ROW_CONTROL_H, formatRowDisplay(row), VaeTheme.TEXT_PRIMARY, valHov);
                 if (valHov) tip.add("点击输入数值或算式（如 7*1.5），编辑时可用 Tab 切下一项");
@@ -1913,7 +2018,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
             double anchorRatio = CalibrationSliderMath.valueToRatio(row.origNum, row.def.min(), row.def.max(), row.def.step(), row.origNum, true);
             VaeDrawHelper.drawCalibrationSlider(gg, slX, cy, slW, ROW_CONTROL_H, ratio, anchorRatio, true, VaeTheme.ACCENT_PURPLE, false);
             rowButton(gg, minusX, cy, STEPPER_W, "−", VaeTheme.TEXT_SECONDARY, mx, my);
-            if (inlineRowIndex != -(index + 2)) {
+            if (!(inlineKind == InlineTargetKind.NBT && inlineRowIndex == index)) {
                 boolean valHov = VaeDrawHelper.hit(mx, my, valX, cy, valW, ROW_CONTROL_H);
                 VaeDrawHelper.drawInputCell(gg, valX, cy, valW, ROW_CONTROL_H,
                         AttributeSemantic.formatCompact(row.numValue), VaeTheme.TEXT_PRIMARY, valHov);
@@ -1978,6 +2083,256 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                 VaeDrawHelper.drawStrikethrough(gg, rx, y + 6, rightW, VaeTheme.TEXT_MUTED);
             }
         }
+    }
+
+    private void renderEnchantHeader(GuiGraphics gg, int x, int y, int w, int clippedY, int mx, int my, List<String> tip) {
+        if (enchantDraft == null) return;
+        int rowHeight = 23;
+        int diffs = EnchantmentRuleData.countDiffs(origEnchants, enchantDraft.entries);
+        boolean modified = diffs > 0;
+
+        int addBtnW = 22;
+        int addBtnX = x + w - addBtnW - 4;
+        int revertW = 18;
+        int revertX = modified ? (addBtnX - revertW - 3) : addBtnX;
+        int rightLimit = modified ? revertX - 6 : addBtnX - 6;
+        int collapseW = Math.max(20, rightLimit - x);
+
+        boolean hovered = VaeDrawHelper.hit(mx, my, x, y, collapseW, rowHeight);
+        gg.fill(x, y, x + w, y + rowHeight, hovered ? VaeTheme.BG_ROW_HOVER : VaeTheme.BG_HEADER);
+        VaeDrawHelper.drawRowSeparator(gg, x, y + rowHeight, w);
+        (enchantsCollapsed ? VaeIcon.CHEVRON_RIGHT : VaeIcon.CHEVRON_DOWN).drawCentered(
+                gg, x + 10f, y + rowHeight * 0.5f, 8f, VaeTheme.ACCENT_PURPLE);
+
+        String title = "附魔";
+        VaeDrawHelper.drawText(gg, title, x + 18, VaeDrawHelper.centeredTextY(y, rowHeight), VaeTheme.TEXT_PRIMARY);
+        int infoX = x + 18 + VaeDrawHelper.textWidth(title) + 7;
+        String countText = enchantDraft.entries.size() + " 项";
+        int countCol = enchantDraft.entries.isEmpty() ? VaeTheme.TEXT_MUTED : VaeTheme.ACCENT_PURPLE;
+        if (infoX + VaeDrawHelper.textWidth(countText) <= rightLimit) {
+            VaeDrawHelper.drawText(gg, countText, infoX, VaeDrawHelper.centeredTextY(y, rowHeight), countCol);
+            infoX += VaeDrawHelper.textWidth(countText) + 6;
+        }
+        if (modified && infoX + 6 <= rightLimit) {
+            VaeDrawHelper.drawStatusDot(gg, infoX, y + 10, 4, VaeTheme.ACCENT_GOLD, true);
+            infoX += 10;
+        }
+
+        // Check if any active enchantments have vanilla incompatibilities
+        boolean anyConflict = hasAnyEnchantmentConflict();
+        if (anyConflict && infoX + 12 <= rightLimit) {
+            VaeIcon.WARNING.drawCentered(gg, infoX + 5f, y + rowHeight * 0.5f, 9.5f, VaeTheme.ACCENT_GOLD);
+            if (VaeDrawHelper.hit(mx, my, infoX - 1, y + 3, 13, 17)) {
+                tip.add("当前附魔列表中存在原版互斥组合（已允许强制共存）");
+            }
+        }
+
+        if (hovered && tip.isEmpty()) {
+            tip.add("单件附魔 (" + enchantDraft.entries.size() + " 项)"
+                    + (modified ? " · " + diffs + " 处变动" : "")
+                    + (enchantsCollapsed ? " · 点击展开" : " · 点击折叠"));
+        }
+
+        int hitH = Math.min(rowHeight, clippedY - y);
+        if (hitH > 0) {
+            headerButtons.add(new ButtonRect("group:enchants", x, y, collapseW, hitH));
+        }
+
+        if (y + 20 <= clippedY) {
+            if (modified) {
+                action(gg, headerButtons, "enchant:revert", revertX, y + 3, revertW, 17, "", VaeIcon.RESET,
+                        VaeDrawHelper.ButtonTone.STONE, awaitingSave == null ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_DISABLED,
+                        awaitingSave == null, mx, my, tip, "还原全部附魔改动");
+            }
+            action(gg, headerButtons, "enchant:add", addBtnX, y + 3, addBtnW, 17, "", VaeIcon.ADD,
+                    VaeDrawHelper.ButtonTone.STONE,
+                    awaitingSave == null ? VaeTheme.ACCENT_PURPLE : VaeTheme.TEXT_DISABLED,
+                    awaitingSave == null, mx, my, tip, "添加附魔（支持原版与所有模组附魔）");
+        }
+    }
+
+    private void renderEnchantEmpty(GuiGraphics gg, int x, int y, int w, int clippedY, int mx, int my, List<String> tip) {
+        int h = 28;
+        int hitH = Math.min(h, Math.max(0, clippedY - y));
+        boolean enabled = awaitingSave == null && hitH > 4;
+        ButtonRect btn = new ButtonRect("enchant:add", x + 6, y + 4, w - 12, Math.max(0, hitH - 6));
+        boolean hov = enabled && btn.hit(mx, my);
+        if (enabled) headerButtons.add(btn);
+        gg.fill(x, y, x + w, y + h - 1, VaeTheme.BG_ROW);
+        VaeDrawHelper.drawRowSeparator(gg, x, y + h - 1, w);
+        VaeDrawHelper.drawIconLabelButton(gg, x + 6, y + 4, w - 12, 19, VaeIcon.SPARKLE, "添加附魔",
+                hov ? VaeDrawHelper.ButtonTone.PURPLE_SELECTED : VaeDrawHelper.ButtonTone.STONE,
+                hov ? VaeTheme.TEXT_PRIMARY : VaeTheme.ACCENT_PURPLE, hov, enabled);
+        if (hov && tip.isEmpty()) tip.add("为此件物品选择并添加附魔（支持拼音搜索、常规满级与自定义等级）");
+    }
+
+    private void renderEnchantRow(GuiGraphics gg, EnchantmentEntry entry, int index, int x, int y, int w, int clippedY,
+                                  int mx, int my, List<String> tip) {
+        int cardH = 36;
+        boolean hovered = VaeDrawHelper.hit(mx, my, x, y, w, cardH - 1);
+        EnchantmentInfo info = EnchantmentBridge.getInfo(entry.enchantmentId, selectedStack);
+        String displayName = info != null ? info.displayName() : EnchantmentBridge.getDisplayName(entry.enchantmentId);
+        int normalMax = info != null ? info.maxLevel() : 5;
+        boolean curse = info != null && info.curse();
+        boolean treasure = info != null && info.treasureOnly();
+        boolean overMax = info != null && entry.level > normalMax;
+        boolean compat = info == null || info.compatibleWithStack();
+
+        Map<String, Integer> origMap = EnchantmentRuleData.toLevelMap(origEnchants);
+        Integer origLv = origMap.get(entry.enchantmentId.toLowerCase(Locale.ROOT));
+        boolean isAdded = origLv == null;
+        boolean isChanged = origLv != null && origLv != entry.level;
+
+        List<String> otherIds = new ArrayList<>();
+        if (enchantDraft != null) {
+            for (int i = 0; i < enchantDraft.entries.size(); i++) {
+                if (i != index) otherIds.add(enchantDraft.entries.get(i).enchantmentId);
+            }
+        }
+        List<String> conflicts = info != null ? EnchantmentBridge.findConflictNames(info.enchantment(), otherIds) : List.of();
+        boolean hasConflict = !conflicts.isEmpty();
+
+        int rowBg = hovered ? VaeTheme.BG_ROW_HOVER : (index % 2 == 0 ? VaeTheme.BG_ROW : VaeTheme.BG_ROW_ALT);
+        gg.fill(x, y, x + w, y + cardH - 1, rowBg);
+        if (isAdded) {
+            gg.fill(x, y, x + 2, y + cardH - 1, VaeTheme.ACCENT_GREEN);
+        } else if (isChanged) {
+            gg.fill(x, y, x + 2, y + cardH - 1, VaeTheme.ACCENT_GOLD);
+        } else if (curse) {
+            gg.fill(x, y, x + 2, y + cardH - 1, VaeTheme.ACCENT_RED);
+        }
+        VaeDrawHelper.drawRowSeparator(gg, x, y + cardH - 1, w);
+
+        int iconCol = curse ? VaeTheme.ACCENT_RED : (treasure ? VaeTheme.ACCENT_GOLD : VaeTheme.ACCENT_PURPLE);
+        VaeIcon.SPARKLE.drawCentered(gg, x + 11f, y + 17.5f, 10f, iconCol);
+        int textX = x + 20;
+
+        int cy = y + 9;
+        int delX = x + w - 22;
+        int replaceW = 18;
+        int replaceX = delX - replaceW - 3;
+        int plusX = replaceX - STEPPER_W - 4;
+        int lvW = 40;
+        int lvX = plusX - lvW - 2;
+        int minusX = lvX - STEPPER_W - 2;
+        boolean showWarn = overMax || hasConflict || !compat;
+        int warnX = minusX - 13;
+
+        boolean controlsVisible = cy + ROW_CONTROL_H <= clippedY + 2;
+        if (controlsVisible) {
+            boolean delHov = VaeDrawHelper.hit(mx, my, delX, cy, 18, ROW_CONTROL_H);
+            iconRowButton(gg, delX, cy, 18, VaeIcon.TRASH,
+                    delHov ? VaeDrawHelper.ButtonTone.DANGER : VaeDrawHelper.ButtonTone.STONE,
+                    delHov ? VaeTheme.ACCENT_RED : VaeTheme.TEXT_MUTED, mx, my, tip, "移除此附魔");
+            iconRowButton(gg, replaceX, cy, replaceW, VaeIcon.SWAP, VaeDrawHelper.ButtonTone.STONE,
+                    VaeTheme.BRASS_TEXT, mx, my, tip, "替换为其他附魔");
+
+            if (showWarn) {
+                VaeIcon.WARNING.drawCentered(gg, warnX + 5f, cy + ROW_CONTROL_H * 0.5f, 10f, VaeTheme.ACCENT_GOLD);
+                if (VaeDrawHelper.hit(mx, my, warnX - 2, cy, 14, ROW_CONTROL_H)) {
+                    if (overMax) tip.add("超过常规满级 " + EnchantmentRuleData.formatLevel(normalMax) + "（仍可正常生效）");
+                    if (hasConflict) tip.add("与「" + String.join("、", conflicts) + "」原版互斥（已允许强制共存）");
+                    if (!compat) tip.add("此物品原版不支持该附魔（已强制附魔）");
+                }
+            }
+
+            boolean canDec = entry.level > EnchantmentRuleData.MIN_LEVEL;
+            boolean canInc = entry.level < EnchantmentRuleData.MAX_LEVEL;
+            boolean decHov = canDec && VaeDrawHelper.hit(mx, my, minusX, cy, STEPPER_W, ROW_CONTROL_H);
+            VaeDrawHelper.drawIconButton(gg, minusX, cy, STEPPER_W, ROW_CONTROL_H, VaeIcon.MINUS, 9,
+                    VaeDrawHelper.ButtonTone.STONE, canDec ? VaeTheme.TEXT_SECONDARY : VaeTheme.TEXT_DISABLED, decHov, canDec);
+
+            if (!(inlineKind == InlineTargetKind.ENCHANT && inlineRowIndex == index)) {
+                boolean valHov = VaeDrawHelper.hit(mx, my, lvX, cy, lvW, ROW_CONTROL_H);
+                int lvCol = overMax ? VaeTheme.ACCENT_GOLD
+                        : isChanged ? (entry.level > origLv ? VaeTheme.ACCENT_GREEN : VaeTheme.ACCENT_RED)
+                        : VaeTheme.TEXT_PRIMARY;
+                VaeDrawHelper.drawInputCell(gg, lvX, cy, lvW, ROW_CONTROL_H, "Lv." + entry.level, lvCol, valHov);
+                if (valHov) {
+                    tip.add(displayName + " " + EnchantmentRuleData.formatLevel(entry.level)
+                            + (info != null ? "（常规满级 " + EnchantmentRuleData.formatLevel(normalMax) + "）" : ""));
+                    tip.add("左键输入等级（1~255，支持 Tab 切换）· 右键一键切满级");
+                    tip.add("按住 Shift 点击 +/− ±5 级 · 按住 Ctrl ±10 级");
+                }
+            }
+
+            boolean incHov = canInc && VaeDrawHelper.hit(mx, my, plusX, cy, STEPPER_W, ROW_CONTROL_H);
+            VaeDrawHelper.drawIconButton(gg, plusX, cy, STEPPER_W, ROW_CONTROL_H, VaeIcon.ADD, 9,
+                    VaeDrawHelper.ButtonTone.STONE, canInc ? VaeTheme.TEXT_SECONDARY : VaeTheme.TEXT_DISABLED, incHov, canInc);
+        }
+
+        int textRight = showWarn ? warnX - 4 : minusX - 6;
+        int textMaxW = Math.max(30, textRight - textX);
+        int nameCol = curse ? VaeTheme.ACCENT_RED : VaeTheme.TEXT_PRIMARY;
+        int statusReserve = isAdded ? 18 : 0;
+        String trimmedName = VaeDrawHelper.trim(displayName, Math.max(24, textMaxW - statusReserve));
+        VaeDrawHelper.drawText(gg, trimmedName, textX, y + 5, nameCol);
+
+        int bx = textX + VaeDrawHelper.textWidth(trimmedName) + 5;
+        if (isAdded && bx + 13 <= textRight) {
+            bx += VaeDrawHelper.drawIconChip(gg, bx, y + 4, VaeIcon.ADD, VaeTheme.ACCENT_GREEN) + 5;
+        } else if (isChanged) {
+            String diffTxt = EnchantmentRuleData.formatLevel(origLv) + "→" + EnchantmentRuleData.formatLevel(entry.level);
+            int dw = VaeDrawHelper.textWidth(diffTxt);
+            if (bx + dw <= textRight) {
+                VaeDrawHelper.drawText(gg, diffTxt, bx, y + 5,
+                        entry.level > origLv ? VaeTheme.ACCENT_GREEN : VaeTheme.ACCENT_RED);
+                bx += dw + 5;
+            }
+        }
+        if (info != null && !"minecraft".equals(info.namespace())) {
+            String modTag = "· " + VaeModMeta.getModDisplayName(info.namespace());
+            if (bx + 20 < textRight) {
+                VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(modTag, textRight - bx), bx, y + 5, VaeTheme.TEXT_MUTED);
+            }
+        }
+
+        String subLine;
+        int subColor = VaeTheme.TEXT_MUTED;
+        if (hasConflict) {
+            subLine = "与「" + String.join("、", conflicts) + "」互斥";
+            subColor = VaeTheme.ACCENT_GOLD;
+        } else if (overMax) {
+            subLine = "超限 · 常规上限 " + EnchantmentRuleData.formatLevel(normalMax);
+            subColor = VaeTheme.ACCENT_GOLD;
+        } else if (!compat) {
+            subLine = "非常规适用 · 常规 " + (normalMax <= 1 ? "单级" : "Lv.1~" + normalMax);
+        } else if (info != null) {
+            subLine = (normalMax <= 1 ? "单级附魔" : "常规上限 " + EnchantmentRuleData.formatLevel(normalMax))
+                    + (treasure && !curse ? " · 宝藏" : "")
+                    + (curse ? " · 诅咒" : "")
+                    + " · " + info.rarityLabel();
+        } else {
+            subLine = entry.enchantmentId;
+        }
+        VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(subLine, textMaxW), textX, y + 19, subColor);
+
+        if (controlsVisible) {
+            activeEnchantZones.add(new EnchantRowHitZone(index, x, y, w, Math.min(cardH, Math.max(0, clippedY - y)),
+                    minusX, lvX, lvW, plusX, replaceX, replaceW, delX, 18));
+        }
+
+        if (hovered && tip.isEmpty()) {
+            tip.add(displayName + " " + EnchantmentRuleData.formatLevel(entry.level)
+                    + (advancedMode ? " (" + entry.enchantmentId + ")" : ""));
+            if (info != null) {
+                tip.add(VaeModMeta.getModDisplayName(info.namespace()) + " · " + info.groupLabel()
+                        + " · 常规上限 " + EnchantmentRuleData.formatLevel(normalMax));
+            }
+            if (hasConflict) tip.add("与「" + String.join("、", conflicts) + "」原版互斥（已强制共存）");
+            tip.add("点击等级框可直接输入（1~255）· 右键一键切满级");
+        }
+    }
+
+    private boolean hasAnyEnchantmentConflict() {
+        if (enchantDraft == null || enchantDraft.entries.size() < 2) return false;
+        List<String> ids = new ArrayList<>(enchantDraft.entries.size());
+        for (EnchantmentEntry e : enchantDraft.entries) ids.add(e.enchantmentId);
+        for (EnchantmentEntry e : enchantDraft.entries) {
+            var ench = EnchantmentBridge.resolve(e.enchantmentId);
+            if (!EnchantmentBridge.findConflictNames(ench, ids).isEmpty()) return true;
+        }
+        return false;
     }
 
     private void renderSpellHeader(GuiGraphics gg, int x, int y, int w, int clippedY, int mx, int my, List<String> tip) {
@@ -2222,6 +2577,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         int h = bodyY + bodyH - y - 2;
         analysis.render(this, gg, x, y, w, h, mx, my, selectedStack, activeSlot, selectedItemId, instanceMode,
                 this::collectCandidateAttrEntries, collectNbtPreviewEntries(),
+                origEnchants, instanceMode && enchantDraft != null ? enchantDraft.entries : null,
                 origSpellState, spellDraft != null ? spellDraft.toState() : null, draftChanges > 0, tip);
     }
 
@@ -2497,6 +2853,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
             closeInlineBox(true);
             editorScroll = s;
             activeRowZones.clear();
+            activeEnchantZones.clear();
             activeSpellZones.clear();
         })) {
             return true;
@@ -2509,6 +2866,12 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         if (hit != null && (button == 0 || (("mod".equals(hit.id()) || "toggle_cat".equals(hit.id())) && button == 1))) {
             handleLibrary(hit.id(), button);
             return true;
+        }
+        if (button == 1 && awaitingSave == null && showEditor && my >= editorListTop && my < editorListBottom) {
+            for (EnchantRowHitZone ez : activeEnchantZones) {
+                if (!VaeDrawHelper.hit(mx, my, ez.x, ez.y, ez.w, ez.h)) continue;
+                if (dispatchEnchantRowRightClick(ez, mx, my)) return true;
+            }
         }
         if (button != 0) return super.mouseClickedScaled(mx, my, button);
 
@@ -2541,6 +2904,10 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         }
         if (awaitingSave == null && showEditor && my >= editorListTop && my < editorListBottom) {
             if (getFocused() == itemSearchBox) setFocused(null);
+            for (EnchantRowHitZone ez : activeEnchantZones) {
+                if (!VaeDrawHelper.hit(mx, my, ez.x, ez.y, ez.w, ez.h)) continue;
+                if (dispatchEnchantRowClick(ez, mx, my)) return true;
+            }
             for (SpellRowHitZone sz : activeSpellZones) {
                 if (!VaeDrawHelper.hit(mx, my, sz.x, sz.y, sz.w, sz.h)) continue;
                 if (dispatchSpellRowClick(sz, mx, my)) return true;
@@ -2707,6 +3074,8 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                     if (item.slot() == boundInventorySlot
                             && item.curioSlotId().equals(boundCurioSlotId)
                             && item.curioSlotIndex() == boundCurioSlotIndex
+                            && (boundInventorySlot != EditInstanceStackC2SPacket.SLOT_MAINHAND
+                            || !resolveClientBoundStack().isEmpty())
                             && ItemStack.matches(item.stack(), selectedStack)
                             && (item.preferredSlot() == null || item.preferredSlot().equals(activeSlot))) {
                         narrowView = EditorNarrowView.EDITOR;
@@ -2765,6 +3134,20 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                 nbtCollapsed = !nbtCollapsed;
                 rebuildEditorLines();
             }
+            case "group:enchants" -> {
+                enchantsCollapsed = !enchantsCollapsed;
+                rebuildEditorLines();
+            }
+            case "enchant:add" -> openEnchantPickerForAdd();
+            case "enchant:revert" -> {
+                if (instanceMode && enchantDraft != null
+                        && EnchantmentRuleData.countDiffs(origEnchants, enchantDraft.entries) > 0) {
+                    pushDraftUndo();
+                    enchantDraft = EditableEnchantDraft.fromEntries(origEnchants);
+                    updateDraft();
+                    ClientRuleState.showToast("已还原附魔改动");
+                }
+            }
             case "group:spells" -> {
                 spellsCollapsed = !spellsCollapsed;
                 rebuildEditorLines();
@@ -2822,6 +3205,132 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                 }
             }
         }
+    }
+
+    private void openEnchantPickerForAdd() {
+        if (!instanceMode || enchantDraft == null) return;
+        closeInlineBox(true);
+        Set<String> existing = new LinkedHashSet<>();
+        for (EnchantmentEntry e : enchantDraft.entries) {
+            if (e.enchantmentId != null) existing.add(e.enchantmentId.toLowerCase(Locale.ROOT));
+        }
+        minecraft.setScreen(new EnchantmentPickerModal(this, selectedStack, existing,
+                this::addDraftEnchantment, this::removeSessionAddedEnchantment));
+    }
+
+    private void addDraftEnchantment(EnchantmentInfo info, int level) {
+        if (!instanceMode || enchantDraft == null || info == null) return;
+        pushDraftUndo();
+        int lv = EnchantmentRuleData.clampLevel(level);
+        boolean updated = false;
+        for (EnchantmentEntry e : enchantDraft.entries) {
+            if (e.enchantmentId.equalsIgnoreCase(info.id())) {
+                e.level = lv;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) {
+            enchantDraft.entries.add(new EnchantmentEntry(info.id(), lv));
+        }
+        enchantsCollapsed = false;
+        updateDraft();
+        for (int i = 0; i < editorLines.size(); i++) {
+            EditorLine line = editorLines.get(i);
+            if (line.type() == LineType.ENCHANT_ROW && line.index() == enchantDraft.entries.size() - 1) {
+                editorScroll = Math.max(0, i - 1);
+                break;
+            }
+        }
+    }
+
+    private void removeSessionAddedEnchantment(String enchantmentId) {
+        if (!instanceMode || enchantDraft == null || enchantmentId == null) return;
+        for (int i = 0; i < enchantDraft.entries.size(); i++) {
+            if (enchantmentId.equalsIgnoreCase(enchantDraft.entries.get(i).enchantmentId)) {
+                pushDraftUndo();
+                enchantDraft.entries.remove(i);
+                updateDraft();
+                return;
+            }
+        }
+    }
+
+    private void replaceDraftEnchantment(int index, EnchantmentInfo info, int level) {
+        if (!instanceMode || enchantDraft == null || info == null
+                || index < 0 || index >= enchantDraft.entries.size()) return;
+        pushDraftUndo();
+        int lv = EnchantmentRuleData.clampLevel(level);
+        enchantDraft.entries.set(index, new EnchantmentEntry(info.id(), lv));
+        updateDraft();
+    }
+
+    private boolean dispatchEnchantRowClick(EnchantRowHitZone z, double mx, double my) {
+        if (!instanceMode || enchantDraft == null || z.index < 0 || z.index >= enchantDraft.entries.size()) return false;
+        EnchantmentEntry entry = enchantDraft.entries.get(z.index);
+        int cy = z.y + 9;
+        int step = hasControlDown() ? 10 : hasShiftDown() ? 5 : 1;
+
+        if (VaeDrawHelper.hit(mx, my, z.delX, cy, z.delW, ROW_CONTROL_H)) {
+            pushDraftUndo();
+            enchantDraft.entries.remove(z.index);
+            updateDraft();
+            return true;
+        }
+        if (VaeDrawHelper.hit(mx, my, z.replaceX, cy, z.replaceW, ROW_CONTROL_H)) {
+            Set<String> others = new LinkedHashSet<>();
+            for (int i = 0; i < enchantDraft.entries.size(); i++) {
+                if (i != z.index && enchantDraft.entries.get(i).enchantmentId != null) {
+                    others.add(enchantDraft.entries.get(i).enchantmentId.toLowerCase(Locale.ROOT));
+                }
+            }
+            EnchantmentInfo curInfo = EnchantmentBridge.getInfo(entry.enchantmentId, selectedStack);
+            boolean curIsMax = curInfo != null && entry.level == curInfo.maxLevel();
+            final int replaceIdx = z.index;
+            minecraft.setScreen(new EnchantmentPickerModal(this, selectedStack, others, false,
+                    entry.level, curIsMax, (info, lv) -> replaceDraftEnchantment(replaceIdx, info, lv), null));
+            return true;
+        }
+        if (VaeDrawHelper.hit(mx, my, z.lvX, cy, z.lvW, ROW_CONTROL_H)) {
+            openInlineBox(InlineTargetKind.ENCHANT, z.index, z.lvX, cy, z.lvW, ROW_CONTROL_H, String.valueOf(entry.level));
+            return true;
+        }
+        if (VaeDrawHelper.hit(mx, my, z.minusX, cy, STEPPER_W, ROW_CONTROL_H)) {
+            if (entry.level > EnchantmentRuleData.MIN_LEVEL) {
+                pushDraftUndo();
+                entry.level = EnchantmentRuleData.clampLevel(entry.level - step);
+                updateDraft();
+            }
+            return true;
+        }
+        if (VaeDrawHelper.hit(mx, my, z.plusX, cy, STEPPER_W, ROW_CONTROL_H)) {
+            if (entry.level < EnchantmentRuleData.MAX_LEVEL) {
+                pushDraftUndo();
+                int next = (step > 1 && entry.level == 1) ? step : (entry.level + step);
+                entry.level = EnchantmentRuleData.clampLevel(next);
+                updateDraft();
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private boolean dispatchEnchantRowRightClick(EnchantRowHitZone z, double mx, double my) {
+        if (!instanceMode || enchantDraft == null || z.index < 0 || z.index >= enchantDraft.entries.size()) return false;
+        int cy = z.y + 9;
+        if (!VaeDrawHelper.hit(mx, my, z.lvX, cy, z.lvW, ROW_CONTROL_H)) return false;
+        EnchantmentEntry entry = enchantDraft.entries.get(z.index);
+        EnchantmentInfo info = EnchantmentBridge.getInfo(entry.enchantmentId, selectedStack);
+        int normalMax = info != null ? Math.max(1, info.maxLevel()) : 5;
+        int target = (entry.level == normalMax && normalMax > 1) ? 1 : normalMax;
+        if (target != entry.level) {
+            pushDraftUndo();
+            entry.level = target;
+            updateDraft();
+            String label = info != null ? info.formatNameWithLevel(target) : ("Lv." + target);
+            ClientRuleState.showToast("已设为 " + label);
+        }
+        return true;
     }
 
     private void openSpellPickerForAdd() {
@@ -3045,7 +3554,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
             return true;
         }
         if (VaeDrawHelper.hit(mx, my, z.valX, ctrlY, z.valW, ROW_CONTROL_H)) {
-            openInlineBox(z.index, z.valX, ctrlY, z.valW, ROW_CONTROL_H, formatRawInputNumber(row));
+            openInlineBox(InlineTargetKind.ATTR, z.index, z.valX, ctrlY, z.valW, ROW_CONTROL_H, formatRawInputNumber(row));
             return true;
         }
         if (VaeDrawHelper.hit(mx, my, z.minusX, ctrlY, STEPPER_W, ROW_CONTROL_H)) {
@@ -3100,7 +3609,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
             return true;
         }
         if (VaeDrawHelper.hit(mx, my, z.valX, ctrlY, z.valW, ROW_CONTROL_H)) {
-            openInlineBox(-(z.index + 2), z.valX, ctrlY, z.valW, ROW_CONTROL_H, AttributeSemantic.formatCompact(nr.numValue));
+            openInlineBox(InlineTargetKind.NBT, z.index, z.valX, ctrlY, z.valW, ROW_CONTROL_H, AttributeSemantic.formatCompact(nr.numValue));
             return true;
         }
         if (VaeDrawHelper.hit(mx, my, z.minusX, ctrlY, STEPPER_W, ROW_CONTROL_H)) {
@@ -3171,10 +3680,11 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         }
     }
 
-    private void openInlineBox(int encodedIdx, int x, int y, int w, int h, String initial) {
+    private void openInlineBox(InlineTargetKind kind, int idx, int x, int y, int w, int h, String initial) {
         if (y + h > editorListBottom) return;
         closeInlineBox(true);
-        inlineRowIndex = encodedIdx;
+        inlineKind = kind;
+        inlineRowIndex = idx;
         inlineNumberBox = new VaeEditBox(x, y, w, h, Component.literal("数值"));
         inlineNumberBox.setValue(initial);
         inlineNumberBox.setCursorPosition(initial.length());
@@ -3183,20 +3693,31 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         setFocused(inlineNumberBox);
     }
 
-    private void openInlineBoxForEncodedIndex(int encodedIdx) {
+    private void openInlineBoxForTarget(InlineTargetKind kind, int idx) {
+        if (kind == InlineTargetKind.ENCHANT) {
+            if (enchantDraft == null || idx < 0 || idx >= enchantDraft.entries.size()) return;
+            for (EnchantRowHitZone ez : activeEnchantZones) {
+                if (ez.index != idx) continue;
+                openInlineBox(InlineTargetKind.ENCHANT, idx, ez.lvX, ez.y + 9, ez.lvW, ROW_CONTROL_H,
+                        String.valueOf(enchantDraft.entries.get(idx).level));
+                return;
+            }
+            return;
+        }
+        boolean expectNbt = kind == InlineTargetKind.NBT;
         for (RowHitZone z : activeRowZones) {
-            int zEncoded = z.isNbt ? -(z.index + 2) : z.index;
-            if (zEncoded != encodedIdx) continue;
+            if (z.isNbt != expectNbt || z.index != idx) continue;
             int ctrlY = z.y + ROW_CONTROLS_Y;
             if (z.isNbt) {
                 EditableNbtRow nr = nbtRows.get(z.index);
                 if (nr.def.valueType() != NbtPropertyDef.ValueType.BOOLEAN) {
-                    openInlineBox(encodedIdx, z.valX, ctrlY, z.valW, ROW_CONTROL_H, AttributeSemantic.formatCompact(nr.numValue));
+                    openInlineBox(InlineTargetKind.NBT, idx, z.valX, ctrlY, z.valW, ROW_CONTROL_H,
+                            AttributeSemantic.formatCompact(nr.numValue));
                 }
             } else {
                 EditableAttrRow row = attrRows.get(z.index);
                 if (!row.removed) {
-                    openInlineBox(encodedIdx, z.valX, ctrlY, z.valW, ROW_CONTROL_H, formatRawInputNumber(row));
+                    openInlineBox(InlineTargetKind.ATTR, idx, z.valX, ctrlY, z.valW, ROW_CONTROL_H, formatRawInputNumber(row));
                 }
             }
             return;
@@ -3204,38 +3725,48 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
     }
 
     private void jumpInlineBox(int direction) {
-        List<Integer> editableEncoded = new ArrayList<>();
-        for (EditorLine line : editorLines) {
+        record Target(InlineTargetKind kind, int index, int lineIdx) {}
+        List<Target> editable = new ArrayList<>();
+        for (int i = 0; i < editorLines.size(); i++) {
+            EditorLine line = editorLines.get(i);
             if (line.type() == LineType.ATTR_ROW && !attrRows.get(line.index()).removed) {
-                editableEncoded.add(line.index());
+                editable.add(new Target(InlineTargetKind.ATTR, line.index(), i));
+            } else if (line.type() == LineType.ENCHANT_ROW && enchantDraft != null && line.index() < enchantDraft.entries.size()) {
+                editable.add(new Target(InlineTargetKind.ENCHANT, line.index(), i));
             } else if (line.type() == LineType.NBT_ROW && nbtRows.get(line.index()).def.valueType() != NbtPropertyDef.ValueType.BOOLEAN) {
-                editableEncoded.add(-(line.index() + 2));
+                editable.add(new Target(InlineTargetKind.NBT, line.index(), i));
             }
         }
-        if (editableEncoded.isEmpty()) return;
-        int curPos = editableEncoded.indexOf(inlineRowIndex);
-        closeInlineBox(true);
-        if (curPos < 0) return;
-        int nextPos = (curPos + direction + editableEncoded.size()) % editableEncoded.size();
-        int targetEncoded = editableEncoded.get(nextPos);
-
-        // Scroll target row into view if needed, then open on next render frame
-        for (int i = 0; i < editorLines.size(); i++) {
-            EditorLine l = editorLines.get(i);
-            int enc = l.type() == LineType.ATTR_ROW ? l.index() : l.type() == LineType.NBT_ROW ? -(l.index() + 2) : Integer.MIN_VALUE;
-            if (enc == targetEncoded) {
-                if (i < editorScroll) editorScroll = i;
-                else if (i > editorScroll + 3) editorScroll = Math.max(0, i - 2);
+        if (editable.isEmpty()) return;
+        int curPos = -1;
+        for (int i = 0; i < editable.size(); i++) {
+            if (editable.get(i).kind() == inlineKind && editable.get(i).index() == inlineRowIndex) {
+                curPos = i;
                 break;
             }
         }
-        pendingInlineOpenIdx = targetEncoded;
+        closeInlineBox(true);
+        if (curPos < 0) return;
+        Target next = editable.get((curPos + direction + editable.size()) % editable.size());
+        if (next.lineIdx() < editorScroll) editorScroll = next.lineIdx();
+        else if (next.lineIdx() > editorScroll + 3) editorScroll = Math.max(0, next.lineIdx() - 2);
+        pendingInlineKind = next.kind();
+        pendingInlineOpenIdx = next.index();
     }
 
     private void stepInlineBoxValue(int dir) {
         if (inlineNumberBox == null) return;
+        if (inlineKind == InlineTargetKind.ENCHANT) {
+            if (enchantDraft == null || inlineRowIndex < 0 || inlineRowIndex >= enchantDraft.entries.size()) return;
+            double parsed = VaeDrawHelper.parseNumericExpression(inlineNumberBox.getValue(), Double.NaN);
+            if (!Double.isFinite(parsed)) return;
+            int step = hasControlDown() ? 10 : hasShiftDown() ? 5 : 1;
+            int next = EnchantmentRuleData.adjustLevel(parsed, dir * step);
+            inlineNumberBox.setValue(String.valueOf(next));
+            return;
+        }
         double mult = hasShiftDown() ? 5.0 : hasControlDown() ? 0.2 : 1.0;
-        if (inlineRowIndex >= 0 && inlineRowIndex < attrRows.size()) {
+        if (inlineKind == InlineTargetKind.ATTR && inlineRowIndex >= 0 && inlineRowIndex < attrRows.size()) {
             EditableAttrRow row = attrRows.get(inlineRowIndex);
             double parsed = VaeDrawHelper.parseNumericExpression(inlineNumberBox.getValue(), Double.NaN);
             if (!Double.isFinite(parsed)) return;
@@ -3245,17 +3776,14 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                     : row.semantic.defaultStep() * mult;
             double nextDisp = Math.round((parsed + dir * stepDisp) * 1000.0) / 1000.0;
             inlineNumberBox.setValue(AttributeSemantic.formatCompact(nextDisp));
-        } else if (inlineRowIndex <= -2) {
-            int nIdx = -(inlineRowIndex + 2);
-            if (nIdx >= 0 && nIdx < nbtRows.size()) {
-                EditableNbtRow nr = nbtRows.get(nIdx);
-                double parsed = VaeDrawHelper.parseNumericExpression(inlineNumberBox.getValue(), Double.NaN);
-                if (!Double.isFinite(parsed)) return;
-                double step = nr.def.step() * mult;
-                double next = Mth.clamp(parsed + dir * step, nr.def.min(), nr.def.max());
-                if (nr.def.valueType() == NbtPropertyDef.ValueType.INT) next = Math.round(next);
-                inlineNumberBox.setValue(AttributeSemantic.formatCompact(next));
-            }
+        } else if (inlineKind == InlineTargetKind.NBT && inlineRowIndex >= 0 && inlineRowIndex < nbtRows.size()) {
+            EditableNbtRow nr = nbtRows.get(inlineRowIndex);
+            double parsed = VaeDrawHelper.parseNumericExpression(inlineNumberBox.getValue(), Double.NaN);
+            if (!Double.isFinite(parsed)) return;
+            double step = nr.def.step() * mult;
+            double next = Mth.clamp(parsed + dir * step, nr.def.min(), nr.def.max());
+            if (nr.def.valueType() == NbtPropertyDef.ValueType.INT) next = Math.round(next);
+            inlineNumberBox.setValue(AttributeSemantic.formatCompact(next));
         }
     }
 
@@ -3263,7 +3791,28 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         if (inlineNumberBox == null) return;
         if (commit) {
             String txt = inlineNumberBox.getValue();
-            if (inlineRowIndex >= 0 && inlineRowIndex < attrRows.size()) {
+            if (inlineKind == InlineTargetKind.ENCHANT) {
+                if (enchantDraft != null && inlineRowIndex >= 0 && inlineRowIndex < enchantDraft.entries.size()) {
+                    EnchantmentEntry entry = enchantDraft.entries.get(inlineRowIndex);
+                    double parsed = VaeDrawHelper.parseNumericExpression(txt, Double.NaN);
+                    if (Double.isFinite(parsed)) {
+                        long rounded = Math.round(parsed);
+                        int next = EnchantmentRuleData.clampLevel(rounded);
+                        if (rounded > EnchantmentRuleData.MAX_LEVEL) {
+                            ClientRuleState.showToast("原版附魔最高生效等级为 255，已自动调整为 255");
+                        } else if (rounded < EnchantmentRuleData.MIN_LEVEL) {
+                            ClientRuleState.showToast("附魔等级最低为 1（如需删除请点击右侧删除按钮）");
+                        }
+                        if (next != entry.level) {
+                            pushDraftUndo();
+                            entry.level = next;
+                            updateDraft();
+                        }
+                    } else {
+                        ClientRuleState.showToast("等级格式无效（需输入 1~255 整数）");
+                    }
+                }
+            } else if (inlineKind == InlineTargetKind.ATTR && inlineRowIndex >= 0 && inlineRowIndex < attrRows.size()) {
                 EditableAttrRow row = attrRows.get(inlineRowIndex);
                 double parsed = VaeDrawHelper.parseNumericExpression(txt, Double.NaN);
                 if (Double.isFinite(parsed)) {
@@ -3279,29 +3828,27 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                 } else {
                     ClientRuleState.showToast("数值格式无效，保留原值");
                 }
-            } else if (inlineRowIndex <= -2) {
-                int nIdx = -(inlineRowIndex + 2);
-                if (nIdx >= 0 && nIdx < nbtRows.size()) {
-                    EditableNbtRow nr = nbtRows.get(nIdx);
-                    double parsed = VaeDrawHelper.parseNumericExpression(txt, Double.NaN);
-                    if (Double.isFinite(parsed)) {
-                        double next = Math.max(nr.def.min(), Math.min(nr.def.max(),
-                                nr.def.valueType() == NbtPropertyDef.ValueType.INT ? Math.round(parsed) : parsed));
-                        if (Double.compare(next, nr.numValue) != 0) {
-                            pushDraftUndo();
-                            nr.numValue = next;
-                            nr.modified = true;
-                            updateDraft();
-                        }
-                    } else {
-                        ClientRuleState.showToast("数值格式无效，保留原值");
+            } else if (inlineKind == InlineTargetKind.NBT && inlineRowIndex >= 0 && inlineRowIndex < nbtRows.size()) {
+                EditableNbtRow nr = nbtRows.get(inlineRowIndex);
+                double parsed = VaeDrawHelper.parseNumericExpression(txt, Double.NaN);
+                if (Double.isFinite(parsed)) {
+                    double next = Math.max(nr.def.min(), Math.min(nr.def.max(),
+                            nr.def.valueType() == NbtPropertyDef.ValueType.INT ? Math.round(parsed) : parsed));
+                    if (Double.compare(next, nr.numValue) != 0) {
+                        pushDraftUndo();
+                        nr.numValue = next;
+                        nr.modified = true;
+                        updateDraft();
                     }
+                } else {
+                    ClientRuleState.showToast("数值格式无效，保留原值");
                 }
             }
         }
         if (getFocused() == inlineNumberBox) setFocused(null);
         removeWidget(inlineNumberBox);
         inlineNumberBox = null;
+        inlineKind = InlineTargetKind.NONE;
         inlineRowIndex = -1;
     }
 
@@ -3319,6 +3866,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         if (editorScrollbar.mouseDragged(my, s -> {
             editorScroll = s;
             activeRowZones.clear();
+            activeEnchantZones.clear();
             activeSpellZones.clear();
         })) return true;
         if (analysis.mouseDragged(my)) return true;
@@ -3391,6 +3939,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
             closeInlineBox(true);
             editorScroll = Math.max(0, editorScroll + dir);
             activeRowZones.clear();
+            activeEnchantZones.clear();
             activeSpellZones.clear();
             headerButtons.clear();
             return true;
@@ -3768,8 +4317,11 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
 
     private enum EditorNarrowView { EDITOR, LIBRARY, INSPECTOR }
 
+    private enum InlineTargetKind { NONE, ATTR, ENCHANT, NBT }
+
     private enum LineType {
         ATTR_GROUP, ATTR_ROW,
+        ENCHANT_HEADER, ENCHANT_EMPTY, ENCHANT_ROW,
         SPELL_HEADER, SPELL_CONTROLS, SPELL_ROW, SPELL_EMPTY,
         NBT_GROUP, NBT_ROW
     }
@@ -3783,6 +4335,11 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
     private record RowHitZone(boolean isNbt, int index, int x, int y, int w, int h,
                               int revertX, int revertW, int delX, int delW,
                               int opX, int opW, int plusX, int valX, int valW, int minusX, int slX, int slW) {
+    }
+
+    private record EnchantRowHitZone(int index, int x, int y, int w, int h,
+                                     int minusX, int lvX, int lvW, int plusX,
+                                     int replaceX, int replaceW, int delX, int delW) {
     }
 
     private record SpellRowHitZone(int index, int x, int y, int w, int h,
@@ -3812,18 +4369,47 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
 
     private record RowState(double value, AttributeOperationMode operation, boolean modified, boolean flag) {}
 
-    private record DraftSnapshot(List<EditableAttrRow> attrs, List<EditableNbtRow> nbts, @Nullable EditableSpellDraft spells) {}
+    private record DraftSnapshot(List<EditableAttrRow> attrs, List<EditableNbtRow> nbts,
+                                 @Nullable EditableSpellDraft spells, @Nullable EditableEnchantDraft enchants) {}
 
     private record EditorLine(LineType type, @Nullable AttributeCategory group, int index, int count) {
         int height() {
             return switch (type) {
                 case ATTR_GROUP, NBT_GROUP -> 22;
-                case SPELL_HEADER -> 24;
+                case ENCHANT_HEADER, SPELL_HEADER -> 24;
                 case SPELL_CONTROLS -> 26;
-                case SPELL_EMPTY -> 28;
-                case SPELL_ROW -> 36;
+                case ENCHANT_EMPTY, SPELL_EMPTY -> 28;
+                case ENCHANT_ROW, SPELL_ROW -> 36;
                 case ATTR_ROW, NBT_ROW -> EDITOR_ROW;
             };
+        }
+    }
+
+    private static class EditableEnchantDraft {
+        final List<EnchantmentEntry> entries = new ArrayList<>();
+
+        static EditableEnchantDraft fromEntries(List<EnchantmentEntry> source) {
+            EditableEnchantDraft d = new EditableEnchantDraft();
+            if (source != null) {
+                for (EnchantmentEntry e : source) {
+                    if (e != null && e.enchantmentId != null && !e.enchantmentId.isBlank()) {
+                        d.entries.add(e.copy());
+                    }
+                }
+            }
+            return d;
+        }
+
+        NbtPropertyRule toRule() {
+            EnchantmentRuleData data = EnchantmentRuleData.of(entries);
+            return NbtPropertyRule.setString(
+                    EnchantmentCompatAdapter.ADAPTER_ID,
+                    EnchantmentCompatAdapter.PROP_ENCHANTMENTS,
+                    data.toJson());
+        }
+
+        EditableEnchantDraft copy() {
+            return fromEntries(entries);
         }
     }
 

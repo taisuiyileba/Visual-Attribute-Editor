@@ -2,6 +2,11 @@ package com.vae.client.ui;
 
 import com.vae.compat.NbtPropertyDef;
 import com.vae.compat.VanillaNbtCompatAdapter;
+import com.vae.compat.enchantment.EnchantmentBridge;
+import com.vae.compat.enchantment.EnchantmentBridge.EnchantmentInfo;
+import com.vae.compat.enchantment.EnchantmentCompatAdapter;
+import com.vae.compat.enchantment.EnchantmentRuleData;
+import com.vae.compat.enchantment.EnchantmentRuleData.EnchantmentEntry;
 import com.vae.compat.irons.IronsSpellbooksBridge;
 import com.vae.compat.irons.IronsSpellbooksBridge.SpellContainerState;
 import com.vae.compat.irons.IronsSpellbooksCompatAdapter;
@@ -25,12 +30,14 @@ import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Rarity;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -109,11 +116,12 @@ final class WorkbenchAnalysis {
                 SlotTarget slot, String itemId, boolean instance,
                 Supplier<List<AttributeRuleEntry>> candidate,
                 List<NbtPreviewEntry> nbtEntries,
+                List<EnchantmentEntry> origEnchants, @Nullable List<EnchantmentEntry> draftEnchants,
                 @Nullable SpellContainerState origSpells, @Nullable SpellContainerState draftSpells,
                 boolean draft, List<String> tip) {
         if (h <= 0 || w <= 16) return;
         if (stale) {
-            refresh(stack, slot, itemId, instance, candidate, nbtEntries, origSpells, draftSpells, draft);
+            refresh(stack, slot, itemId, instance, candidate, nbtEntries, origEnchants, draftEnchants, origSpells, draftSpells, draft);
             dataWidth = 0;
             stale = false;
         }
@@ -122,7 +130,7 @@ final class WorkbenchAnalysis {
             renderUnifiedInspector(screen, gg, x, y, w, h, mx, my, stack, slot, instance, draftSpells, tip);
         } else {
             if (dataWidth != w) {
-                data = describeData(stack, w - 16, draft);
+                data = describeData(stack, w - 16, origEnchants, draftEnchants, draft);
                 dataWidth = w;
             }
             renderData(screen, gg, x, y, w, h, mx, my);
@@ -132,6 +140,7 @@ final class WorkbenchAnalysis {
     private void refresh(ItemStack stack, SlotTarget slot, String itemId, boolean instance,
                          Supplier<List<AttributeRuleEntry>> candidate,
                          List<NbtPreviewEntry> nbtEntries,
+                         List<EnchantmentEntry> origEnchants, @Nullable List<EnchantmentEntry> draftEnchants,
                          @Nullable SpellContainerState origSpells, @Nullable SpellContainerState draftSpells,
                          boolean draft) {
         RuleEngine engine = RuleEngine.getInstance();
@@ -146,8 +155,8 @@ final class WorkbenchAnalysis {
             preview = engine.previewWithCustomEntries(stack, slot, candidate.get()).finalModifiers;
         }
 
-        buildTooltipPreview(stack, slot, nbtEntries, origSpells, draftSpells, draft);
-        buildPracticalComparisons(nbtEntries, origSpells, draftSpells);
+        buildTooltipPreview(stack, slot, nbtEntries, origEnchants, draftEnchants, origSpells, draftSpells, draft);
+        buildPracticalComparisons(stack, nbtEntries, origEnchants, draftEnchants, origSpells, draftSpells);
     }
 
     private void renderUnifiedInspector(ScaledVaeScreen screen, GuiGraphics gg, int x, int y, int w, int h,
@@ -283,6 +292,9 @@ final class WorkbenchAnalysis {
 
         if (row.attrId() != null) {
             VaeAttributeIcons.drawAttributeIcon(gg, row.attrId(), x + 5, y + 4, 10);
+        } else if (EnchantmentCompatAdapter.ADAPTER_ID.equals(row.adapterId())) {
+            VaeIcon.SPARKLE.drawCentered(gg, x + 10f, y + 9f, 10f,
+                    "curse".equals(row.nbtKey()) ? VaeTheme.ACCENT_RED : VaeTheme.ACCENT_PURPLE);
         } else if (row.adapterId() != null) {
             VaeAttributeIcons.drawNbtIcon(gg, row.adapterId(), row.nbtKey(), x + 5, y + 4, 10);
         } else if ("绑定法术".equals(row.label())) {
@@ -325,12 +337,62 @@ final class WorkbenchAnalysis {
     }
 
     private void buildTooltipPreview(ItemStack stack, SlotTarget slot, List<NbtPreviewEntry> nbtEntries,
+                                     List<EnchantmentEntry> origEnchants, @Nullable List<EnchantmentEntry> draftEnchants,
                                      @Nullable SpellContainerState origSpells, @Nullable SpellContainerState draftSpells,
                                      boolean draft) {
         tooltipLines.clear();
+        List<EnchantmentEntry> stackEnchants = draftEnchants != null ? draftEnchants : EnchantmentBridge.readEnchantments(stack);
         ChatFormatting rarityColor = stack.getRarity().color;
+        if (!stackEnchants.isEmpty() && stack.getRarity() == Rarity.COMMON) {
+            rarityColor = ChatFormatting.AQUA;
+        }
         String rarityCode = rarityColor != null ? "§" + rarityColor.getChar() : "§f";
         tooltipLines.add(rarityCode + stack.getHoverName().getString() + (draft ? " §6●" : ""));
+
+        // Authentic Minecraft order: enchantments appear directly beneath item name
+        if (draftEnchants != null) {
+            Map<String, Integer> origMap = EnchantmentRuleData.toLevelMap(origEnchants);
+            Set<String> keptIds = new LinkedHashSet<>();
+            for (EnchantmentEntry e : draftEnchants) {
+                if (e == null || e.enchantmentId == null || e.enchantmentId.isBlank()) continue;
+                String lowId = e.enchantmentId.toLowerCase(Locale.ROOT);
+                keptIds.add(lowId);
+                EnchantmentInfo info = EnchantmentBridge.getInfo(e.enchantmentId, stack);
+                String name = info != null ? info.displayName() : EnchantmentBridge.getDisplayName(e.enchantmentId);
+                int maxLv = info != null ? info.maxLevel() : 5;
+                boolean curse = info != null && info.curse();
+                String baseCol = curse ? "§c" : "§7";
+                Integer oldLv = origMap.get(lowId);
+                if (oldLv == null) {
+                    tooltipLines.add(baseCol + EnchantmentRuleData.formatDisplayName(name, e.level, maxLv) + " §a★");
+                } else if (oldLv != e.level) {
+                    String nextCol = e.level > oldLv ? "§a" : "§c";
+                    tooltipLines.add(baseCol + name + " §8" + EnchantmentRuleData.formatLevel(oldLv)
+                            + " → " + nextCol + EnchantmentRuleData.formatLevel(e.level));
+                } else {
+                    tooltipLines.add(baseCol + EnchantmentRuleData.formatDisplayName(name, e.level, maxLv));
+                }
+            }
+            if (origEnchants != null) {
+                for (EnchantmentEntry old : origEnchants) {
+                    if (old == null || old.enchantmentId == null) continue;
+                    if (!keptIds.contains(old.enchantmentId.toLowerCase(Locale.ROOT))) {
+                        EnchantmentInfo info = EnchantmentBridge.getInfo(old.enchantmentId, stack);
+                        String name = info != null ? info.displayName() : EnchantmentBridge.getDisplayName(old.enchantmentId);
+                        int maxLv = info != null ? info.maxLevel() : 5;
+                        tooltipLines.add("§c× §8" + EnchantmentRuleData.formatDisplayName(name, old.level, maxLv));
+                    }
+                }
+            }
+        } else if (!stackEnchants.isEmpty()) {
+            for (EnchantmentEntry e : stackEnchants) {
+                EnchantmentInfo info = EnchantmentBridge.getInfo(e.enchantmentId, stack);
+                String name = info != null ? info.displayName() : EnchantmentBridge.getDisplayName(e.enchantmentId);
+                int maxLv = info != null ? info.maxLevel() : 5;
+                boolean curse = info != null && info.curse();
+                tooltipLines.add((curse ? "§c" : "§7") + EnchantmentRuleData.formatDisplayName(name, e.level, maxLv));
+            }
+        }
 
         boolean unbreakable = false;
         boolean unbreakableChanged = false;
@@ -467,7 +529,8 @@ final class WorkbenchAnalysis {
         }
     }
 
-    private void buildPracticalComparisons(List<NbtPreviewEntry> nbtEntries,
+    private void buildPracticalComparisons(ItemStack stack, List<NbtPreviewEntry> nbtEntries,
+                                           List<EnchantmentEntry> origEnchants, @Nullable List<EnchantmentEntry> draftEnchants,
                                            @Nullable SpellContainerState origSpells,
                                            @Nullable SpellContainerState draftSpells) {
         comparisons.clear();
@@ -554,6 +617,46 @@ final class WorkbenchAnalysis {
             }
         }
 
+        if (draftEnchants != null) {
+            Map<String, Integer> origMap = EnchantmentRuleData.toLevelMap(origEnchants);
+            Set<String> keptIds = new LinkedHashSet<>();
+            for (EnchantmentEntry e : draftEnchants) {
+                if (e == null || e.enchantmentId == null || e.enchantmentId.isBlank()) continue;
+                String lowId = e.enchantmentId.toLowerCase(Locale.ROOT);
+                keptIds.add(lowId);
+                Integer oldLv = origMap.get(lowId);
+                if (oldLv != null && oldLv == e.level) continue;
+                EnchantmentInfo info = EnchantmentBridge.getInfo(e.enchantmentId, stack);
+                String name = info != null ? info.displayName() : EnchantmentBridge.getDisplayName(e.enchantmentId);
+                boolean curse = info != null && info.curse();
+                String kindKey = curse ? "curse" : "enchant";
+                if (oldLv == null) {
+                    changedList.add(new Comparison(
+                            name, 0, e.level, "无", "Lv." + e.level, "新增", !curse,
+                            null, null, EnchantmentCompatAdapter.ADAPTER_ID, kindKey));
+                } else {
+                    int diff = e.level - oldLv;
+                    changedList.add(new Comparison(
+                            name, oldLv, e.level, "Lv." + oldLv, "Lv." + e.level,
+                            (diff > 0 ? "+" : "") + diff + "级", !curse,
+                            null, null, EnchantmentCompatAdapter.ADAPTER_ID, kindKey));
+                }
+            }
+            if (origEnchants != null) {
+                for (EnchantmentEntry old : origEnchants) {
+                    if (old == null || old.enchantmentId == null) continue;
+                    if (!keptIds.contains(old.enchantmentId.toLowerCase(Locale.ROOT))) {
+                        EnchantmentInfo info = EnchantmentBridge.getInfo(old.enchantmentId, stack);
+                        String name = info != null ? info.displayName() : EnchantmentBridge.getDisplayName(old.enchantmentId);
+                        boolean curse = info != null && info.curse();
+                        changedList.add(new Comparison(
+                                name, old.level, 0, "Lv." + old.level, "已移除", "移除", !curse,
+                                null, null, EnchantmentCompatAdapter.ADAPTER_ID, curse ? "curse" : "enchant"));
+                    }
+                }
+            }
+        }
+
         if (origSpells != null && draftSpells != null) {
             int origMax = origSpells.present() ? origSpells.maxSpells() : 0;
             int nextMax = draftSpells.present() ? draftSpells.maxSpells() : 0;
@@ -636,7 +739,9 @@ final class WorkbenchAnalysis {
         return attributes.getValue();
     }
 
-    private List<String> describeData(ItemStack stack, int width, boolean draft) {
+    private List<String> describeData(ItemStack stack, int width,
+                                      List<EnchantmentEntry> origEnchants, @Nullable List<EnchantmentEntry> draftEnchants,
+                                      boolean draft) {
         List<String> lines = new ArrayList<>();
         lines.add(draft ? "未保存的修饰器" : "当前生效修饰器");
         if (preview.isEmpty()) lines.add("当前位置没有属性修饰器");
@@ -648,6 +753,17 @@ final class WorkbenchAnalysis {
                 lines.addAll(VaeDrawHelper.wrap("  " + modifier.uuid, width));
             }
         });
+        if (draftEnchants != null && EnchantmentRuleData.countDiffs(origEnchants, draftEnchants) > 0) {
+            lines.add("");
+            lines.add("待写入附魔 (" + draftEnchants.size() + ")");
+            if (draftEnchants.isEmpty()) {
+                lines.add("  清空全部附魔");
+            } else {
+                for (EnchantmentEntry e : draftEnchants) {
+                    lines.addAll(VaeDrawHelper.wrap("  " + e.enchantmentId + " Lv." + e.level, width));
+                }
+            }
+        }
         lines.add("");
         lines.add("当前物品 SNBT");
         lines.addAll(VaeDrawHelper.wrap(stack.hasTag() ? stack.getTag().toString() : "此物品没有 NBT", width));

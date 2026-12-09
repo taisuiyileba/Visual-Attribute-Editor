@@ -1,0 +1,12 @@
+{
+  "homepage": "https://www.curseforge.com/minecraft/mc-mods/visual-attribute-editor",
+  "1.20.1": {
+    "1.1.0": "新增单件可视化附魔编辑（支持原版、附魔书与模组附魔的拼音检索、等级调整与回滚），并接入 Forge 原生更新检查。\nAdded visual single-item Enchantment Editor (vanilla, Enchanted Books, modded enchantments) and Forge native update checking.",
+    "1.0.2": "优化物品库筛选分类、精简 JAR 体积并完善三工作区界面。\nImproved item browser filters, optimized JAR size, and refined three-workspace UI.",
+    "1.0.1": "重制暗色深板岩工坊界面，新增 12 张原创像素属性图标。\nRedesigned Dark Deepslate Workshop UI and added 12 custom pixel-art icons."
+  },
+  "promos": {
+    "1.20.1-latest": "1.1.0",
+    "1.20.1-recommended": "1.1.0"
+  }
+}

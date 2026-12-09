@@ -1,6 +1,7 @@
 package com.vae.compat;
 
 import com.vae.compat.curios.CuriosBridge;
+import com.vae.compat.enchantment.EnchantmentCompatAdapter;
 import com.vae.compat.irons.IronsSpellbooksCompatAdapter;
 import com.vae.compat.slashblade.SlashBladeCompatAdapter;
 import net.minecraft.world.item.Item;
@@ -21,6 +22,7 @@ public final class CompatManager {
 
     private CompatManager() {
         registerAdapter(new VanillaNbtCompatAdapter());
+        registerAdapter(new EnchantmentCompatAdapter());
         registerAdapter(new IronsSpellbooksCompatAdapter());
         registerAdapter(new SlashBladeCompatAdapter());
     }

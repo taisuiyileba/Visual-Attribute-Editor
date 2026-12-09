@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Optional;
 
 public final class VaeNetwork {
-    private static final String PROTOCOL = "1";
+    private static final String PROTOCOL = "2";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             java.util.Objects.requireNonNull(ResourceLocation.tryBuild(VisualAttributeEditor.MOD_ID, "main")),
             () -> PROTOCOL,
@@ -63,11 +63,16 @@ public final class VaeNetwork {
     }
 
     public static void sendToPlayer(ServerPlayer player, VaeRuleSet rules, List<String> backups, String toast) {
+        sendToPlayer(player, rules, backups, toast, null);
+    }
+
+    public static void sendToPlayer(ServerPlayer player, VaeRuleSet rules, List<String> backups, String toast,
+                                    SyncRulesS2CPacket.InstanceResult instanceResult) {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
                 new SyncRulesS2CPacket(rules.toJson(), backups,
                         UndoHistoryManager.getInstance().canUndo(),
                         UndoHistoryManager.getInstance().canRedo(),
-                        toast));
+                        toast, instanceResult));
     }
 
     public static void broadcastToAll(VaeRuleSet rules, List<String> backups) {
