@@ -1,5 +1,6 @@
 package com.vae.compat;
 
+import com.vae.compat.apotheosis.ApotheosisCompatAdapter;
 import com.vae.compat.curios.CuriosBridge;
 import com.vae.compat.enchantment.EnchantmentCompatAdapter;
 import com.vae.compat.irons.IronsSpellbooksCompatAdapter;
@@ -25,6 +26,7 @@ public final class CompatManager {
         registerAdapter(new EnchantmentCompatAdapter());
         registerAdapter(new IronsSpellbooksCompatAdapter());
         registerAdapter(new SlashBladeCompatAdapter());
+        registerAdapter(new ApotheosisCompatAdapter());
     }
 
     public static CompatManager getInstance() {

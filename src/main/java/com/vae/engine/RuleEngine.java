@@ -235,7 +235,7 @@ public final class RuleEngine {
                             NbtPropertyRule nr = new NbtPropertyRule();
                             nr.adapterId = a.adapterId;
                             nr.propertyKey = a.nbtPropertyKey;
-                            nr.mode = "SET";
+                            nr.mode = "ADD".equalsIgnoreCase(a.stringValue) ? "ADD" : "SET";
                             nr.numericValue = a.value;
                             nr.boolValue = a.boolValue;
                             nr.stringValue = a.stringValue != null ? a.stringValue : "";
@@ -304,6 +304,12 @@ public final class RuleEngine {
         Map<String, List<ModifierState>> baseline = captureBaseline(currentModifiers);
         // Include the physical Curios slot when generating a modifier UUID.
         return evaluatePure(id + "|" + slotUuid, slot, baseline, plan.steps);
+    }
+
+    /** Item defaults or raw vanilla NBT, before Forge posts ItemAttributeModifierEvent. */
+    public Map<String, List<ModifierState>> getStaticVanillaModifiers(ItemStack stack, EquipmentSlot slot) {
+        if (stack.isEmpty() || slot == null) return new LinkedHashMap<>();
+        return captureBaseline(VanillaAttributeStorage.read(stack, slot));
     }
 
     /** Evaluates baseline (unmodified) modifiers for UI preview & source breakdown. */

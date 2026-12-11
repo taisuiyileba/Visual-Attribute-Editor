@@ -5,16 +5,11 @@ import com.vae.VisualAttributeEditor;
 import com.vae.client.ui.MainWorkbenchScreen;
 import com.vae.compat.curios.CuriosBridge;
 import com.vae.compat.jei.JeiBridge;
-import com.vae.config.VaeConfig;
-import com.vae.engine.InstanceNbtEditor;
-import com.vae.engine.RuleEngine;
 import com.vae.network.EditInstanceStackC2SPacket;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
-import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
@@ -24,7 +19,6 @@ import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
 import net.minecraftforge.client.event.ScreenEvent;
 import net.minecraftforge.client.settings.KeyConflictContext;
 import net.minecraftforge.client.settings.KeyModifier;
-import net.minecraftforge.event.entity.player.ItemTooltipEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.lwjgl.glfw.GLFW;
@@ -127,22 +121,6 @@ public final class ClientEvents {
             if (!jeiStack.isEmpty()) {
                 mc.setScreen(MainWorkbenchScreen.forGlobalItem(jeiStack));
                 event.setCanceled(true);
-            }
-        }
-
-        @SubscribeEvent
-        public static void onItemTooltip(ItemTooltipEvent event) {
-            if (!VaeConfig.CLIENT.showModifiedBadgeInTooltip.get()) return;
-            ItemStack stack = event.getItemStack();
-            if (stack.isEmpty()) return;
-            boolean hasInstance = InstanceNbtEditor.hasInstanceSnapshot(stack);
-            boolean hasGlobal = RuleEngine.getInstance().isItemModified(stack.getItem());
-            if (hasInstance) {
-                event.getToolTip().add(Component.literal("✦ VAE · 单件修改")
-                        .withStyle(ChatFormatting.LIGHT_PURPLE));
-            } else if (hasGlobal) {
-                event.getToolTip().add(Component.literal("✦ VAE · 同类规则")
-                        .withStyle(ChatFormatting.GOLD));
             }
         }
     }

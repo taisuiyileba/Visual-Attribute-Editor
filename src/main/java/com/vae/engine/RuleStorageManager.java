@@ -41,10 +41,24 @@ public final class RuleStorageManager {
         if (server == null || VaeConfig.COMMON.useGlobalConfigStorage.get()) {
             return getGlobalDir();
         }
+        return getWorldDir(server);
+    }
+
+    private static Path getWorldDir(MinecraftServer server) {
         return server.getWorldPath(SERVER_CONFIG).resolve(DIR_NAME);
     }
 
     public static VaeRuleSet load(@Nullable MinecraftServer server) {
+        // Only initial server load checks for inactive world data; reloads and writes honor the selected scope.
+        if (server != null && VaeConfig.COMMON.useGlobalConfigStorage.get()) {
+            Path worldDir = getWorldDir(server);
+            if (Files.isRegularFile(worldDir.resolve(RULES_FILE)) || Files.isDirectory(worldDir.resolve(BACKUPS_DIR))) {
+                VisualAttributeEditor.LOGGER.info(
+                        "VAE is using global rule storage. Existing per-world rules or backups at {} are left untouched. "
+                                + "To use per-world storage again, set general.useGlobalConfigStorage=false and restart the server.",
+                        worldDir);
+            }
+        }
         VaeRuleSet loaded = tryLoad(server);
         return loaded != null ? loaded : new VaeRuleSet();
     }

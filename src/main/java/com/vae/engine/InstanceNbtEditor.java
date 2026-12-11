@@ -1,6 +1,7 @@
 package com.vae.engine;
 
 import com.vae.VisualAttributeEditor;
+import com.vae.compat.apotheosis.ApotheosisCompatAdapter;
 import com.vae.compat.enchantment.EnchantmentCompatAdapter;
 import com.vae.compat.enchantment.EnchantmentRuleData;
 import com.vae.engine.NbtEditHistory.Property;
@@ -160,8 +161,10 @@ public final class InstanceNbtEditor {
         String itemId = id != null ? id.toString() : "minecraft:air";
 
         if (entries != null && !entries.isEmpty() && slot != null) {
-            // Compute pure evaluation starting from item's baseline in this slot
-            Map<String, List<RuleEngine.ModifierState>> baseline = RuleEngine.getInstance().getBaselineModifiers(stack, slot);
+            EquipmentSlot vanillaSlot = slot.isVanilla() ? slot.toEquipmentSlot() : null;
+            RuleEngine engine = RuleEngine.getInstance();
+            Map<String, List<RuleEngine.ModifierState>> baseline = vanillaSlot != null
+                    ? engine.getStaticVanillaModifiers(stack, vanillaSlot) : engine.getBaselineModifiers(stack, slot);
             List<RuleEngine.CompiledStep> steps = new ArrayList<>();
             for (AttributeRuleEntry e : entries) {
                 if (e != null && e.attributeId != null && !e.attributeId.isBlank()) {
@@ -170,9 +173,9 @@ public final class InstanceNbtEditor {
             }
             RuleEngine.EvaluationResult eval = RuleEngine.evaluatePure(itemId, slot, baseline, steps);
 
-            if (slot.isVanilla() && slot.toEquipmentSlot() != null) {
-                captureAttributeList(stack, "AttributeModifiers", "had_vanilla", "vanilla_modifiers");
-                writeVanillaAttributeNbt(stack, slot.toEquipmentSlot(), eval.finalModifiers);
+            if (vanillaSlot != null && !eval.touchedAttributes.isEmpty()) {
+                captureAttributeList(stack, VanillaAttributeStorage.TAG, "had_vanilla", "vanilla_modifiers");
+                VanillaAttributeStorage.write(stack, vanillaSlot, baseline, eval);
                 stack.getOrCreateTag().putBoolean(TAG_INSTANCE_LOCKED, true);
             } else if (slot.isCurio() && !slot.getCurioSlotId().isBlank()) {
                 captureAttributeList(stack, "CurioAttributeModifiers", "had_curio", "curio_modifiers");
@@ -214,39 +217,6 @@ public final class InstanceNbtEditor {
         return success;
     }
 
-    private static void writeVanillaAttributeNbt(
-            ItemStack stack,
-            EquipmentSlot targetSlot,
-            Map<String, List<RuleEngine.ModifierState>> newSlotModifiers
-    ) {
-        if (targetSlot == null) return;
-        CompoundTag root = stack.getOrCreateTag();
-        ListTag resultList = new ListTag();
-
-        // Keep existing modifiers belonging to OTHER slots (or seed default attributes of other slots if first time)
-        if (root.contains("AttributeModifiers", Tag.TAG_LIST)) {
-            ListTag existing = root.getList("AttributeModifiers", Tag.TAG_COMPOUND);
-            for (int i = 0; i < existing.size(); i++) {
-                CompoundTag entry = existing.getCompound(i);
-                String entrySlot = entry.getString("Slot");
-                if (!targetSlot.getName().equalsIgnoreCase(entrySlot)) {
-                    resultList.add(entry.copy());
-                }
-            }
-        } else {
-            // Preserve default attributes on all OTHER equipment slots so nothing gets accidentally wiped!
-            for (EquipmentSlot other : EquipmentSlot.values()) {
-                if (other == targetSlot) continue;
-                Map<String, List<RuleEngine.ModifierState>> otherBase =
-                        RuleEngine.getInstance().getBaselineModifiers(stack, SlotTarget.ofVanilla(other));
-                appendModifiersToTagList(resultList, other.getName(), otherBase);
-            }
-        }
-
-        appendModifiersToTagList(resultList, targetSlot.getName(), newSlotModifiers);
-        root.put("AttributeModifiers", resultList);
-    }
-
     private static void writeCurioAttributeNbt(
             ItemStack stack,
             String curioSlotId,
@@ -270,7 +240,7 @@ public final class InstanceNbtEditor {
         root.put("CurioAttributeModifiers", resultList);
     }
 
-    private static void appendModifiersToTagList(
+    static void appendModifiersToTagList(
             ListTag list,
             String slotName,
             Map<String, List<RuleEngine.ModifierState>> modifiers
@@ -401,6 +371,18 @@ public final class InstanceNbtEditor {
                 desired.remove(property);
                 continue;
             }
+            if (next != null && ApotheosisCompatAdapter.isSocketsRule(next.get(0))
+                    && property.adapterFor(stack) != null) {
+                // Rebase from the original base value without restoring an invalid intermediate
+                // capacity. A conflicting live edit remains untouched.
+                if (ApotheosisCompatAdapter.replaceSocketRules(stack, next, change)) {
+                    change.put("rules", NbtEditHistory.signature(next));
+                    change.remove("pending");
+                    change.remove("incomplete");
+                }
+                desired.remove(property);
+                continue;
+            }
             if (restoreProperty(stack, property, change)) {
                 iterator.remove();
             } else {
@@ -413,7 +395,10 @@ public final class InstanceNbtEditor {
             if (legacy.contains(property.adapterId()) || legacyInstance.contains(property.adapterId())
                     || instanceFields.containsKey(property)) continue;
             CompoundTag change = new CompoundTag();
-            boolean applied = NbtEditHistory.apply(stack, property, group.getValue(), change);
+            boolean socketRules = ApotheosisCompatAdapter.isSocketsRule(group.getValue().get(0));
+            boolean applied = socketRules
+                    ? property.adapterFor(stack) != null && ApotheosisCompatAdapter.replaceSocketRules(stack, group.getValue(), change)
+                    : NbtEditHistory.apply(stack, property, group.getValue(), change);
             // A successful no-op still consumes this rule, including when forging later grows durability.
             if (applied || !change.getCompound("fields").isEmpty()) {
                 change.put("rules", NbtEditHistory.signature(group.getValue()));

@@ -1,12 +1,13 @@
 {
   "homepage": "https://www.curseforge.com/minecraft/mc-mods/visual-attribute-editor",
   "1.20.1": {
+    "1.1.1": "新增可选神化（Apotheosis）适配：单件装备可编辑稀有度、词缀及强度，替换镶嵌宝石并调整纯度；同类与批量规则可设置基础孔数。Added optional Apotheosis support: edit equipment rarity, affixes and rolls, replace socketed gems, and adjust gem purity. Item-wide and batch rules can set base socket counts.\n工作台新增按模块浏览和快捷操作。右侧现在预览神化草稿对角色属性和预估 DPS 的影响，并按事件生效后的实际孔数显示容量。普通物品提示不再附加 VAE 修改徽章。Browse the workbench by module and use context-sensitive actions. The inspector previews draft changes to character stats and estimated DPS, and shows event-adjusted socket capacity. Inventory tooltips no longer carry VAE modification badges.\n单件编辑不会把神化词缀或宝石加成写死在原版属性中；套用模板或编辑、拆分一叠宝石后分别镶嵌，也能保留独立加成。Instance edits keep affix and gem bonuses separate from stored vanilla attributes. Gems retain independent bonuses when applying presets or socketing gems split from an edited stack.\n两个 TOML 配置移至 `config/vae/`。新安装默认使用全局规则；升级保留旧文件并尊重显式设置的 `false`，新旧并存时优先使用新文件。旧世界规则与备份不会移动或合并。Both TOMLs now live under `config/vae/`. Global rule storage is the default. Existing files at the new paths take priority; upgrades keep the old TOMLs and respect an explicit `false`. World rules and backups are not moved or merged.",
     "1.1.0": "新增单件可视化附魔编辑：支持为任意物品、附魔书及普通书（自动转换为附魔书）添加、调整等级或移除原版与第三方模组附魔，提供拼音/同义词/来源模组检索、智能适配筛选、原版冲突提示（支持强制共存）以及完整无损回滚。 Added a visual single-item Enchantment Editor supporting vanilla, Enchanted Books (including automatic Book-to-Enchanted-Book conversion), and modded enchantments, with Pinyin/synonym/mod search, compatibility filtering, non-blocking conflict hints, custom levels, and lossless rollback.\n接入 Forge 原生更新检查（`updateJSONURL`）与主页链接（`displayURL`），在主菜单 Mods 列表提供无打扰的新版本提醒。 Added Forge native update checking (`updateJSONURL`) and mod homepage link (`displayURL`) for non-intrusive update badges in the Mods screen.",
     "1.0.2": "优化物品库筛选分类、精简 JAR 体积并完善三工作区界面。\nImproved item browser filters, optimized JAR size, and refined three-workspace UI.",
     "1.0.1": "重制暗色深板岩工坊界面，新增 12 张原创像素属性图标。\nRedesigned Dark Deepslate Workshop UI and added 12 custom pixel-art icons."
   },
   "promos": {
-    "1.20.1-latest": "1.1.0",
-    "1.20.1-recommended": "1.1.0"
+    "1.20.1-latest": "1.1.1",
+    "1.20.1-recommended": "1.1.1"
   }
 }

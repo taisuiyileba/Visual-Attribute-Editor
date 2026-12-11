@@ -2,6 +2,11 @@ package com.vae.client.ui;
 
 import com.vae.compat.NbtPropertyDef;
 import com.vae.compat.VanillaNbtCompatAdapter;
+import com.vae.compat.apotheosis.ApotheosisBridge;
+import com.vae.compat.apotheosis.ApotheosisCompatAdapter;
+import com.vae.compat.apotheosis.ApotheosisRuleData;
+import com.vae.compat.apotheosis.ApotheosisRuleData.AffixEntry;
+import com.vae.compat.apotheosis.ApotheosisRuleData.GemSlotEntry;
 import com.vae.compat.enchantment.EnchantmentBridge;
 import com.vae.compat.enchantment.EnchantmentBridge.EnchantmentInfo;
 import com.vae.compat.enchantment.EnchantmentCompatAdapter;
@@ -16,6 +21,7 @@ import com.vae.engine.ItemClassifier;
 import com.vae.engine.RuleEngine;
 import com.vae.model.AttributeOperationMode;
 import com.vae.model.AttributeRuleEntry;
+import com.vae.model.NbtPropertyRule;
 import com.vae.model.SlotTarget;
 import com.vae.semantics.AttributeCategory;
 import com.vae.semantics.AttributeSemantic;
@@ -44,9 +50,8 @@ import java.util.function.Supplier;
 
 /**
  * Unified Live Inspector (right panel of the Equipment Editor):
- * - Tab 0 (Default / Unified Reality View): Authentic simulated Minecraft Tooltip on top,
- *   contextual unusual-slot warning when needed, and real-time Combat & Character Impact
- *   comparisons directly underneath — zero tab switching required while tuning stats.
+ * - Tab 0 (Default): Collapsible Minecraft Tooltip preview (expanded by default) +
+ *   collapsible Combat & Character Impact comparisons (collapsed by default).
  * - Tab 1 (Advanced View only): Raw modifier UUIDs & item SNBT readout.
  */
 final class WorkbenchAnalysis {
@@ -67,6 +72,22 @@ final class WorkbenchAnalysis {
     ) {
     }
 
+    record ApotheosisPreview(
+            boolean supported,
+            boolean gemItem,
+            int origSockets,
+            int curSockets,
+            int origEffectiveSockets,
+            int curEffectiveSockets,
+            boolean socketsModified,
+            ApotheosisRuleData origProfile,
+            @Nullable ApotheosisRuleData draftProfile
+    ) {
+        int emptyEffectiveSockets(int filled) {
+            return Math.max(0, curEffectiveSockets - filled);
+        }
+    }
+
     private final int[] offsets = new int[2];
     private final VaeScrollbar scrollbar = new VaeScrollbar();
     private int tab; // 0 = Unified Live Inspector, 1 = Raw Data (Advanced mode only)
@@ -75,6 +96,10 @@ final class WorkbenchAnalysis {
     private Map<String, List<RuleEngine.ModifierState>> preview = Map.of();
     private final List<String> tooltipLines = new ArrayList<>();
     private final List<Comparison> comparisons = new ArrayList<>();
+    private boolean tooltipCollapsed = false;
+    private boolean comparisonsCollapsed = true;
+    private int tipHeaderX, tipHeaderY, tipHeaderW, tipHeaderH;
+    private int compHeaderX, compHeaderY, compHeaderW, compHeaderH;
     private List<String> data = List.of();
     private int dataWidth;
 
@@ -97,7 +122,18 @@ final class WorkbenchAnalysis {
     }
 
     boolean mouseClicked(double mx, double my, int button) {
-        return scrollbar.mouseClicked(mx, my, button, s -> offsets[tab] = s);
+        if (scrollbar.mouseClicked(mx, my, button, s -> offsets[tab] = s)) return true;
+        if (tab == 0 && button == 0) {
+            if (tipHeaderW > 0 && VaeDrawHelper.hit(mx, my, tipHeaderX, tipHeaderY, tipHeaderW, tipHeaderH)) {
+                tooltipCollapsed = !tooltipCollapsed;
+                return true;
+            }
+            if (compHeaderW > 0 && VaeDrawHelper.hit(mx, my, compHeaderX, compHeaderY, compHeaderW, compHeaderH)) {
+                comparisonsCollapsed = !comparisonsCollapsed;
+                return true;
+            }
+        }
+        return false;
     }
 
     boolean mouseDragged(double my) {
@@ -115,13 +151,16 @@ final class WorkbenchAnalysis {
     void render(ScaledVaeScreen screen, GuiGraphics gg, int x, int y, int w, int h, int mx, int my, ItemStack stack,
                 SlotTarget slot, String itemId, boolean instance,
                 Supplier<List<AttributeRuleEntry>> candidate,
+                Supplier<List<NbtPropertyRule>> candidateNbt,
                 List<NbtPreviewEntry> nbtEntries,
                 List<EnchantmentEntry> origEnchants, @Nullable List<EnchantmentEntry> draftEnchants,
                 @Nullable SpellContainerState origSpells, @Nullable SpellContainerState draftSpells,
+                @Nullable ApotheosisPreview apothPreview,
                 boolean draft, List<String> tip) {
         if (h <= 0 || w <= 16) return;
         if (stale) {
-            refresh(stack, slot, itemId, instance, candidate, nbtEntries, origEnchants, draftEnchants, origSpells, draftSpells, draft);
+            refresh(stack, slot, itemId, instance, candidate, candidateNbt, nbtEntries, origEnchants, draftEnchants,
+                    origSpells, draftSpells, apothPreview, draft);
             dataWidth = 0;
             stale = false;
         }
@@ -130,7 +169,7 @@ final class WorkbenchAnalysis {
             renderUnifiedInspector(screen, gg, x, y, w, h, mx, my, stack, slot, instance, draftSpells, tip);
         } else {
             if (dataWidth != w) {
-                data = describeData(stack, w - 16, origEnchants, draftEnchants, draft);
+                data = describeData(stack, w - 16, origEnchants, draftEnchants, apothPreview, draft);
                 dataWidth = w;
             }
             renderData(screen, gg, x, y, w, h, mx, my);
@@ -139,58 +178,101 @@ final class WorkbenchAnalysis {
 
     private void refresh(ItemStack stack, SlotTarget slot, String itemId, boolean instance,
                          Supplier<List<AttributeRuleEntry>> candidate,
+                         Supplier<List<NbtPropertyRule>> candidateNbt,
                          List<NbtPreviewEntry> nbtEntries,
                          List<EnchantmentEntry> origEnchants, @Nullable List<EnchantmentEntry> draftEnchants,
                          @Nullable SpellContainerState origSpells, @Nullable SpellContainerState draftSpells,
+                         @Nullable ApotheosisPreview apothPreview,
                          boolean draft) {
         RuleEngine engine = RuleEngine.getInstance();
         original = engine.getBaselineModifiers(stack, slot);
         if (!draft) {
             preview = InstanceNbtEditor.isInstanceLocked(stack) ? original : engine.inspectWithTrace(stack, slot).finalModifiers;
-        } else if (instance) {
-            List<RuleEngine.CompiledStep> steps = candidate.get().stream()
-                    .map(entry -> new RuleEngine.CompiledStep("仅此一件", false, entry)).toList();
-            preview = RuleEngine.evaluatePure(itemId, slot, original, steps).finalModifiers;
         } else {
-            preview = engine.previewWithCustomEntries(stack, slot, candidate.get()).finalModifiers;
+            List<NbtPropertyRule> apothRules = hasApotheosisDraft(apothPreview)
+                    ? candidateNbt.get().stream()
+                            .filter(rule -> ApotheosisCompatAdapter.isSocketsRule(rule) || ApotheosisCompatAdapter.isProfileRule(rule))
+                            .toList()
+                    : List.of();
+            preview = previewDraftModifiers(engine, stack, slot, itemId, instance, candidate.get(), apothRules);
         }
 
-        buildTooltipPreview(stack, slot, nbtEntries, origEnchants, draftEnchants, origSpells, draftSpells, draft);
-        buildPracticalComparisons(stack, nbtEntries, origEnchants, draftEnchants, origSpells, draftSpells);
+        buildTooltipPreview(stack, slot, nbtEntries, origEnchants, draftEnchants, origSpells, draftSpells, apothPreview, draft);
+        buildPracticalComparisons(stack, nbtEntries, origEnchants, draftEnchants, origSpells, draftSpells, apothPreview);
+    }
+
+    static boolean hasApotheosisDraft(@Nullable ApotheosisPreview apoth) {
+        return apoth != null && apoth.supported() && !apoth.gemItem()
+                && (apoth.socketsModified() || (apoth.draftProfile() != null
+                && ApotheosisRuleData.countProfileDiffs(apoth.origProfile(), apoth.draftProfile()) > 0));
+    }
+
+    private Map<String, List<RuleEngine.ModifierState>> previewDraftModifiers(
+            RuleEngine engine, ItemStack stack, SlotTarget slot, String itemId, boolean instance,
+            List<AttributeRuleEntry> attrs, List<NbtPropertyRule> apothRules) {
+        if (instance) {
+            if (!apothRules.isEmpty() || (slot != null && slot.isVanilla() && !attrs.isEmpty())) {
+                // On invalidation only, replay persistence on a disposable stack, then let Forge
+                // add live modifiers once. This also models ordinary edits layered with live bonuses.
+                var result = InstanceNbtEditor.applyInstanceEdits(stack.copy(), slot, attrs, apothRules);
+                return result.status() == InstanceNbtEditor.EditStatus.APPLIED
+                        ? engine.getBaselineModifiers(result.stack(), slot)
+                        : original;
+            }
+            List<RuleEngine.CompiledStep> steps = attrs.stream()
+                    .map(entry -> new RuleEngine.CompiledStep("", false, entry)).toList();
+            return RuleEngine.evaluatePure(itemId, slot, original, steps).finalModifiers;
+        }
+        if (!apothRules.isEmpty()) {
+            ItemStack probe = stack.copy();
+            var adapter = new ApotheosisCompatAdapter();
+            for (NbtPropertyRule rule : apothRules) {
+                if (!adapter.applyRule(probe, rule)) {
+                    return engine.previewWithCustomEntries(stack, slot, attrs).finalModifiers;
+                }
+            }
+            return engine.previewWithCustomEntries(probe, slot, attrs).finalModifiers;
+        }
+        return engine.previewWithCustomEntries(stack, slot, attrs).finalModifiers;
     }
 
     private void renderUnifiedInspector(ScaledVaeScreen screen, GuiGraphics gg, int x, int y, int w, int h,
                                         int mx, int my, ItemStack stack, SlotTarget slot, boolean instance,
                                         @Nullable SpellContainerState draftSpells, List<String> tip) {
+        tipHeaderW = 0;
+        compHeaderW = 0;
         boolean validSlot = ItemClassifier.isSlotNaturallyValid(stack, slot);
 
-        // Compute wrapped tooltip lines (first pass assuming no scrollbar, re-wrap if overflow)
+        int secHeaderH = 19;
         int lineH = 12;
-        List<String> wrapped = wrapTooltipLines(w - 14);
-        int tooltipBoxH = Math.max(34, wrapped.size() * lineH + 12);
+        List<String> wrapped = tooltipCollapsed ? List.of() : wrapTooltipLines(w - 14);
+        int tooltipBoxH = tooltipCollapsed ? 0 : Math.max(34, wrapped.size() * lineH + 12);
         List<String> warnLines = validSlot ? List.of()
                 : VaeDrawHelper.wrap("非常规槽位：此物品通常无法佩戴在「" + slot.getDisplayName() + "」", Math.max(40, w - 26));
         int warnBoxH = warnLines.isEmpty() ? 0 : (warnLines.size() * 11 + 10);
 
         int compPitch = 34;
-        int compHeaderH = comparisons.isEmpty() ? 0 : 18;
-        int compListH = comparisons.isEmpty() ? 0 : (comparisons.size() * compPitch + 4);
-        int totalContentH = tooltipBoxH
+        boolean hasComparisons = !comparisons.isEmpty();
+        int compListH = (hasComparisons && !comparisonsCollapsed) ? (comparisons.size() * compPitch + 4) : 0;
+
+        int totalContentH = secHeaderH
+                + (tooltipBoxH > 0 ? 3 + tooltipBoxH : 0)
                 + (warnBoxH > 0 ? 6 + warnBoxH : 0)
-                + (compHeaderH > 0 ? 8 + compHeaderH + compListH : 0)
+                + (hasComparisons ? 6 + secHeaderH + (compListH > 0 ? 3 + compListH : 0) : 0)
                 + 4;
 
         boolean needsScroll = totalContentH > h;
         int contentW = needsScroll ? (w - VaeScrollbar.BAR_WIDTH - 4) : w;
         if (needsScroll) {
-            wrapped = wrapTooltipLines(contentW - 14);
-            tooltipBoxH = Math.max(34, wrapped.size() * lineH + 12);
+            wrapped = tooltipCollapsed ? List.of() : wrapTooltipLines(contentW - 14);
+            tooltipBoxH = tooltipCollapsed ? 0 : Math.max(34, wrapped.size() * lineH + 12);
             warnLines = validSlot ? List.of()
                     : VaeDrawHelper.wrap("非常规槽位：此物品通常无法佩戴在「" + slot.getDisplayName() + "」", Math.max(40, contentW - 26));
             warnBoxH = warnLines.isEmpty() ? 0 : (warnLines.size() * 11 + 10);
-            totalContentH = tooltipBoxH
+            totalContentH = secHeaderH
+                    + (tooltipBoxH > 0 ? 3 + tooltipBoxH : 0)
                     + (warnBoxH > 0 ? 6 + warnBoxH : 0)
-                    + (compHeaderH > 0 ? 8 + compHeaderH + compListH : 0)
+                    + (hasComparisons ? 6 + secHeaderH + (compListH > 0 ? 3 + compListH : 0) : 0)
                     + 4;
         }
 
@@ -200,21 +282,50 @@ final class WorkbenchAnalysis {
         offsets[0] = Mth.clamp(offsets[0], 0, maxScrollSteps);
         int scrollPx = Math.min(maxScrollPx, offsets[0] * scrollStep);
 
+        boolean inClip = my >= y && my < y + h;
+        int localMy = inClip ? my : -1;
+
         screen.enableScaledScissor(gg, x, y, x + w, y + h);
         int curY = y - scrollPx;
 
-        // 1. Authentic Minecraft Tooltip Box
-        VaeDrawHelper.drawMcTooltipBox(gg, x, curY, contentW, tooltipBoxH);
-        int ly = curY + 6;
-        for (String line : wrapped) {
-            if (!line.isEmpty()) {
-                VaeDrawHelper.drawText(gg, line, x + 7, ly, VaeTheme.TEXT_PRIMARY);
-            }
-            ly += lineH;
+        // 1. Collapsible Item Tooltip Preview Header (expanded by default)
+        boolean tipHov = VaeDrawHelper.hit(mx, localMy, x, curY, contentW, secHeaderH);
+        VaeDrawHelper.drawRecessedWell(gg, x, curY, contentW, secHeaderH,
+                tipHov ? VaeTheme.BG_ROW_HOVER : VaeTheme.BG_HEADER, false);
+        (tooltipCollapsed ? VaeIcon.CHEVRON_RIGHT : VaeIcon.CHEVRON_DOWN).drawCentered(
+                gg, x + 9f, curY + secHeaderH * 0.5f, 8f, VaeTheme.BRASS_TEXT);
+        VaeDrawHelper.drawText(gg, "物品提示", x + 17, VaeDrawHelper.centeredTextY(curY, secHeaderH), VaeTheme.TEXT_SECONDARY);
+        String scopeTxt = instance ? "仅此一件" : "所有同类";
+        int sw = VaeDrawHelper.textWidth(scopeTxt);
+        VaeDrawHelper.drawText(gg, scopeTxt, x + contentW - sw - 6, VaeDrawHelper.centeredTextY(curY, secHeaderH),
+                instance ? VaeTheme.ACCENT_PURPLE : VaeTheme.TEXT_MUTED);
+        int clipTop = Math.max(curY, y);
+        int clipBot = Math.min(curY + secHeaderH, y + h);
+        if (clipBot > clipTop) {
+            tipHeaderX = x;
+            tipHeaderY = clipTop;
+            tipHeaderW = contentW;
+            tipHeaderH = clipBot - clipTop;
         }
-        curY += tooltipBoxH;
+        if (tipHov && tip.isEmpty()) {
+            tip.add(tooltipCollapsed ? "点击展开物品提示预览" : "点击折叠物品提示预览");
+        }
+        curY += secHeaderH;
 
-        // 2. Inline amber notice if slot is unusual (clear explanation without hunting for a tooltip)
+        if (!tooltipCollapsed) {
+            curY += 3;
+            VaeDrawHelper.drawMcTooltipBox(gg, x, curY, contentW, tooltipBoxH);
+            int ly = curY + 6;
+            for (String line : wrapped) {
+                if (!line.isEmpty()) {
+                    VaeDrawHelper.drawText(gg, line, x + 7, ly, VaeTheme.TEXT_PRIMARY);
+                }
+                ly += lineH;
+            }
+            curY += tooltipBoxH;
+        }
+
+        // 2. Inline amber notice if slot is unusual
         if (!warnLines.isEmpty()) {
             curY += 6;
             VaeDrawHelper.drawRecessedWell(gg, x, curY, contentW, warnBoxH, VaeTheme.BG_WARNING, false);
@@ -227,36 +338,50 @@ final class WorkbenchAnalysis {
             curY += warnBoxH;
         }
 
-        // 3. Live Combat & Character Impact section directly below tooltip
-        if (!comparisons.isEmpty()) {
+        // 3. Collapsible Combat & Character Impact section (collapsed by default)
+        if (hasComparisons) {
             curY += 6;
-            VaeDrawHelper.drawGrooveH(gg, x, curY, contentW);
-            curY += 5;
-
-            VaeIcon.CHART.drawCentered(gg, x + 5.5f, curY + 6.5f, 9.5f, VaeTheme.BRASS_TEXT);
-            VaeDrawHelper.drawText(gg, "实战变化", x + 14, curY + 1.5f, VaeTheme.TEXT_SECONDARY);
+            boolean compHov = VaeDrawHelper.hit(mx, localMy, x, curY, contentW, secHeaderH);
+            VaeDrawHelper.drawRecessedWell(gg, x, curY, contentW, secHeaderH,
+                    compHov ? VaeTheme.BG_ROW_HOVER : VaeTheme.BG_HEADER, false);
+            (comparisonsCollapsed ? VaeIcon.CHEVRON_RIGHT : VaeIcon.CHEVRON_DOWN).drawCentered(
+                    gg, x + 9f, curY + secHeaderH * 0.5f, 8f, VaeTheme.BRASS_TEXT);
+            VaeDrawHelper.drawText(gg, "实战变化", x + 17, VaeDrawHelper.centeredTextY(curY, secHeaderH), VaeTheme.TEXT_SECONDARY);
             long changedCount = comparisons.stream().filter(c -> Math.abs(c.after() - c.before()) > 0.00001).count();
             if (changedCount > 0) {
                 String badge = changedCount + " 项变动";
                 int bw = VaeDrawHelper.textWidth(badge);
-                VaeDrawHelper.drawText(gg, badge, x + contentW - bw, curY + 1.5f, VaeTheme.ACCENT_GREEN);
+                VaeDrawHelper.drawText(gg, badge, x + contentW - bw - 6, VaeDrawHelper.centeredTextY(curY, secHeaderH), VaeTheme.ACCENT_GREEN);
             } else {
-                String scopeTxt = instance ? "仅此一件" : "所有同类";
-                int sw = VaeDrawHelper.textWidth(scopeTxt);
-                VaeDrawHelper.drawText(gg, scopeTxt, x + contentW - sw, curY + 1.5f,
-                        instance ? VaeTheme.ACCENT_PURPLE : VaeTheme.TEXT_MUTED);
+                String cnt = comparisons.size() + " 项";
+                int cw = VaeDrawHelper.textWidth(cnt);
+                VaeDrawHelper.drawText(gg, cnt, x + contentW - cw - 6, VaeDrawHelper.centeredTextY(curY, secHeaderH), VaeTheme.TEXT_MUTED);
             }
-            curY += 15;
+            int cTop = Math.max(curY, y);
+            int cBot = Math.min(curY + secHeaderH, y + h);
+            if (cBot > cTop) {
+                compHeaderX = x;
+                compHeaderY = cTop;
+                compHeaderW = contentW;
+                compHeaderH = cBot - cTop;
+            }
+            if (compHov && tip.isEmpty()) {
+                tip.add(comparisonsCollapsed ? "点击展开实战数值变化对比" : "点击折叠实战数值变化对比");
+            }
+            curY += secHeaderH;
 
-            int wellH = comparisons.size() * compPitch + 4;
-            VaeDrawHelper.drawRecessedWell(gg, x, curY, contentW, wellH);
-            int innerX = x + 2;
-            int innerW = contentW - 4;
-            int rowY = curY + 2;
-            for (int i = 0; i < comparisons.size(); i++) {
-                Comparison row = comparisons.get(i);
-                renderComparisonRow(gg, row, i, innerX, rowY, innerW, compPitch);
-                rowY += compPitch;
+            if (!comparisonsCollapsed) {
+                curY += 3;
+                int wellH = comparisons.size() * compPitch + 4;
+                VaeDrawHelper.drawRecessedWell(gg, x, curY, contentW, wellH);
+                int innerX = x + 2;
+                int innerW = contentW - 4;
+                int rowY = curY + 2;
+                for (int i = 0; i < comparisons.size(); i++) {
+                    Comparison row = comparisons.get(i);
+                    renderComparisonRow(gg, row, i, innerX, rowY, innerW, compPitch);
+                    rowY += compPitch;
+                }
             }
         }
 
@@ -295,6 +420,8 @@ final class WorkbenchAnalysis {
         } else if (EnchantmentCompatAdapter.ADAPTER_ID.equals(row.adapterId())) {
             VaeIcon.SPARKLE.drawCentered(gg, x + 10f, y + 9f, 10f,
                     "curse".equals(row.nbtKey()) ? VaeTheme.ACCENT_RED : VaeTheme.ACCENT_PURPLE);
+        } else if (ApotheosisCompatAdapter.ADAPTER_ID.equals(row.adapterId())) {
+            VaeIcon.GEM.drawCentered(gg, x + 10f, y + 9f, 10f, VaeTheme.ACCENT_COPPER);
         } else if (row.adapterId() != null) {
             VaeAttributeIcons.drawNbtIcon(gg, row.adapterId(), row.nbtKey(), x + 5, y + 4, 10);
         } else if ("绑定法术".equals(row.label())) {
@@ -339,6 +466,7 @@ final class WorkbenchAnalysis {
     private void buildTooltipPreview(ItemStack stack, SlotTarget slot, List<NbtPreviewEntry> nbtEntries,
                                      List<EnchantmentEntry> origEnchants, @Nullable List<EnchantmentEntry> draftEnchants,
                                      @Nullable SpellContainerState origSpells, @Nullable SpellContainerState draftSpells,
+                                     @Nullable ApotheosisPreview apoth,
                                      boolean draft) {
         tooltipLines.clear();
         List<EnchantmentEntry> stackEnchants = draftEnchants != null ? draftEnchants : EnchantmentBridge.readEnchantments(stack);
@@ -347,7 +475,17 @@ final class WorkbenchAnalysis {
             rarityColor = ChatFormatting.AQUA;
         }
         String rarityCode = rarityColor != null ? "§" + rarityColor.getChar() : "§f";
-        tooltipLines.add(rarityCode + stack.getHoverName().getString() + (draft ? " §6●" : ""));
+        String titleName = stack.getHoverName().getString();
+        if (apoth != null && apoth.supported()) {
+            ApotheosisRuleData curProfile = apoth.draftProfile() != null ? apoth.draftProfile() : apoth.origProfile();
+            if (curProfile != null && !curProfile.rarityId.isEmpty()) {
+                rarityCode = nearestChatColorCode(ApotheosisBridge.getRarityColor(curProfile.rarityId));
+            }
+            if (apoth.gemItem() && curProfile != null && !curProfile.gemItemId.isEmpty()) {
+                titleName = ApotheosisBridge.getGemDisplayName(curProfile.gemItemId, curProfile.rarityId);
+            }
+        }
+        tooltipLines.add(rarityCode + titleName + (draft ? " §6●" : ""));
 
         // Authentic Minecraft order: enchantments appear directly beneath item name
         if (draftEnchants != null) {
@@ -509,6 +647,10 @@ final class WorkbenchAnalysis {
             }
         }
 
+        if (apoth != null && apoth.supported()) {
+            appendApotheosisTooltip(stack, apoth);
+        }
+
         if (!specialNbt.isEmpty()) {
             tooltipLines.add("");
             tooltipLines.add("§d特色属性:");
@@ -532,7 +674,8 @@ final class WorkbenchAnalysis {
     private void buildPracticalComparisons(ItemStack stack, List<NbtPreviewEntry> nbtEntries,
                                            List<EnchantmentEntry> origEnchants, @Nullable List<EnchantmentEntry> draftEnchants,
                                            @Nullable SpellContainerState origSpells,
-                                           @Nullable SpellContainerState draftSpells) {
+                                           @Nullable SpellContainerState draftSpells,
+                                           @Nullable ApotheosisPreview apoth) {
         comparisons.clear();
         List<Comparison> changedList = new ArrayList<>();
         List<Comparison> unchangedList = new ArrayList<>();
@@ -546,16 +689,12 @@ final class WorkbenchAnalysis {
             double afterDps = estimateDps(player, preview);
             double afterDmg = estimate(player, Attributes.ATTACK_DAMAGE, preview.getOrDefault(ATTACK_DAMAGE, List.of()));
             int hitsToZombie = Math.max(1, (int) Math.ceil(20.0 / Math.max(0.5, afterDmg)));
-            Comparison dps = new Comparison(
-                    "DPS",
-                    beforeDps, afterDps,
+            comparisons.add(new Comparison(
+                    "DPS", beforeDps, afterDps,
                     AttributeSemantic.formatCompact(beforeDps),
                     AttributeSemantic.formatCompact(afterDps),
                     "≈" + hitsToZombie + "刀",
-                    true, null, null, null, null
-            );
-            // DPS is always the hero combat metric at the top
-            comparisons.add(dps);
+                    true, null, null, null, null));
         }
 
         for (String id : ids) {
@@ -573,11 +712,11 @@ final class WorkbenchAnalysis {
             if (player != null && attribute != null && player.getAttribute(attribute) != null) {
                 double beforeChar = estimate(player, attribute, before);
                 double afterChar = estimate(player, attribute, after);
-                String bText = formatCharacterValue(sem, beforeChar, beforeOp);
-                String aText = formatCharacterValue(sem, afterChar, afterOp);
-                String hint = buildFriendlyHint(id, sem, beforeChar, afterChar);
-                c = new Comparison(name, beforeChar, afterChar, bText, aText, hint, sem.higherIsBetter(),
-                        id, sem.category(), null, null);
+                c = new Comparison(name, beforeChar, afterChar,
+                        formatCharacterValue(sem, beforeChar, beforeOp),
+                        formatCharacterValue(sem, afterChar, afterOp),
+                        buildFriendlyHint(id, sem, beforeChar, afterChar),
+                        sem.higherIsBetter(), id, sem.category(), null, null);
             } else {
                 String bText = before.isEmpty() ? "无" : formatItemValue(sem, beforeItem, beforeOp);
                 String aText = after.isEmpty() ? "已移除" : formatItemValue(sem, afterItem, afterOp);
@@ -596,24 +735,16 @@ final class WorkbenchAnalysis {
             if (nbt.valueType() == NbtPropertyDef.ValueType.BOOLEAN) {
                 if (nbt.origBool() != nbt.curBool()) {
                     changedList.add(new Comparison(
-                            nbt.label(),
-                            nbt.origBool() ? 1 : 0,
-                            nbt.curBool() ? 1 : 0,
-                            nbt.origBool() ? "开启" : "关闭",
-                            nbt.curBool() ? "开启" : "关闭",
-                            "",
-                            true, null, null, nbt.adapterId(), nbt.key()
-                    ));
+                            nbt.label(), nbt.origBool() ? 1 : 0, nbt.curBool() ? 1 : 0,
+                            nbt.origBool() ? "开启" : "关闭", nbt.curBool() ? "开启" : "关闭",
+                            "", true, null, null, nbt.adapterId(), nbt.key()));
                 }
             } else if (Math.abs(nbt.curNum() - nbt.origNum()) > 0.0001) {
                 changedList.add(new Comparison(
-                        nbt.label(),
-                        nbt.origNum(), nbt.curNum(),
+                        nbt.label(), nbt.origNum(), nbt.curNum(),
                         AttributeSemantic.formatCompact(nbt.origNum()),
                         AttributeSemantic.formatCompact(nbt.curNum()),
-                        "",
-                        true, null, null, nbt.adapterId(), nbt.key()
-                ));
+                        "", true, null, null, nbt.adapterId(), nbt.key()));
             }
         }
 
@@ -631,13 +762,11 @@ final class WorkbenchAnalysis {
                 boolean curse = info != null && info.curse();
                 String kindKey = curse ? "curse" : "enchant";
                 if (oldLv == null) {
-                    changedList.add(new Comparison(
-                            name, 0, e.level, "无", "Lv." + e.level, "新增", !curse,
+                    changedList.add(new Comparison(name, 0, e.level, "无", "Lv." + e.level, "新增", !curse,
                             null, null, EnchantmentCompatAdapter.ADAPTER_ID, kindKey));
                 } else {
                     int diff = e.level - oldLv;
-                    changedList.add(new Comparison(
-                            name, oldLv, e.level, "Lv." + oldLv, "Lv." + e.level,
+                    changedList.add(new Comparison(name, oldLv, e.level, "Lv." + oldLv, "Lv." + e.level,
                             (diff > 0 ? "+" : "") + diff + "级", !curse,
                             null, null, EnchantmentCompatAdapter.ADAPTER_ID, kindKey));
                 }
@@ -649,8 +778,7 @@ final class WorkbenchAnalysis {
                         EnchantmentInfo info = EnchantmentBridge.getInfo(old.enchantmentId, stack);
                         String name = info != null ? info.displayName() : EnchantmentBridge.getDisplayName(old.enchantmentId);
                         boolean curse = info != null && info.curse();
-                        changedList.add(new Comparison(
-                                name, old.level, 0, "Lv." + old.level, "已移除", "移除", !curse,
+                        changedList.add(new Comparison(name, old.level, 0, "Lv." + old.level, "已移除", "移除", !curse,
                                 null, null, EnchantmentCompatAdapter.ADAPTER_ID, curse ? "curse" : "enchant"));
                     }
                 }
@@ -661,28 +789,70 @@ final class WorkbenchAnalysis {
             int origMax = origSpells.present() ? origSpells.maxSpells() : 0;
             int nextMax = draftSpells.present() ? draftSpells.maxSpells() : 0;
             if (origMax != nextMax) {
-                changedList.add(new Comparison(
-                        "法术槽位",
-                        origMax, nextMax,
-                        String.valueOf(origMax), String.valueOf(nextMax),
-                        "",
-                        true, null, null, IronsSpellbooksCompatAdapter.ADAPTER_ID, IronsSpellbooksCompatAdapter.PROP_MAX_SPELLS
-                ));
+                changedList.add(new Comparison("法术槽位", origMax, nextMax,
+                        String.valueOf(origMax), String.valueOf(nextMax), "", true,
+                        null, null, IronsSpellbooksCompatAdapter.ADAPTER_ID, IronsSpellbooksCompatAdapter.PROP_MAX_SPELLS));
             }
             int origCnt = origSpells.spells().size();
             int nextCnt = draftSpells.spells().size();
             if (origCnt != nextCnt) {
-                changedList.add(new Comparison(
-                        "绑定法术",
-                        origCnt, nextCnt,
-                        origCnt + " 个", nextCnt + " 个",
-                        "",
-                        true, null, null, null, null
-                ));
+                changedList.add(new Comparison("绑定法术", origCnt, nextCnt,
+                        origCnt + " 个", nextCnt + " 个", "", true, null, null, null, null));
             }
         }
 
-        // Surface changed metrics first so active edits are never buried off-screen
+        if (apoth != null && apoth.supported()) {
+            if (!apoth.gemItem() && apoth.origSockets() != apoth.curSockets()) {
+                int delta = apoth.curSockets() - apoth.origSockets();
+                changedList.add(new Comparison("神化基础宝石槽", apoth.origSockets(), apoth.curSockets(),
+                        apoth.origSockets() + " 孔", apoth.curSockets() + " 孔",
+                        (delta > 0 ? "+" : "") + delta + "孔", true,
+                        null, null, ApotheosisCompatAdapter.ADAPTER_ID, ApotheosisCompatAdapter.PROP_SOCKETS));
+            }
+            if (!apoth.gemItem() && apoth.origEffectiveSockets() != apoth.curEffectiveSockets()
+                    && (apoth.origEffectiveSockets() != apoth.origSockets() || apoth.curEffectiveSockets() != apoth.curSockets())) {
+                changedList.add(new Comparison("神化实际宝石槽", apoth.origEffectiveSockets(), apoth.curEffectiveSockets(),
+                        apoth.origEffectiveSockets() + " 孔", apoth.curEffectiveSockets() + " 孔", "", true,
+                        null, null, ApotheosisCompatAdapter.ADAPTER_ID, ApotheosisCompatAdapter.PROP_SOCKETS));
+            }
+            if (apoth.draftProfile() != null && apoth.origProfile() != null) {
+                ApotheosisRuleData o = apoth.origProfile();
+                ApotheosisRuleData n = apoth.draftProfile();
+                if (!ApotheosisRuleData.normalizeKey(o.rarityId).equals(ApotheosisRuleData.normalizeKey(n.rarityId))) {
+                    var oInfo = ApotheosisBridge.getRarityInfo(o.rarityId);
+                    var nInfo = ApotheosisBridge.getRarityInfo(n.rarityId);
+                    changedList.add(new Comparison(apoth.gemItem() ? "宝石纯度" : "神化稀有度",
+                            oInfo != null ? oInfo.ordinal() + 1 : 0, nInfo != null ? nInfo.ordinal() + 1 : 0,
+                            ApotheosisBridge.getRarityDisplayName(o.rarityId),
+                            ApotheosisBridge.getRarityDisplayName(n.rarityId),
+                            "", true, null, null, ApotheosisCompatAdapter.ADAPTER_ID, "rarity"));
+                }
+                if (!apoth.gemItem()) {
+                    int affixDiffs = ApotheosisRuleData.countProfileDiffs(
+                            ApotheosisRuleData.forEquipment("", o.affixes, List.of()),
+                            ApotheosisRuleData.forEquipment("", n.affixes, List.of()));
+                    if (affixDiffs > 0) {
+                        changedList.add(new Comparison("神化词条", o.affixes.size(), n.affixes.size(),
+                                o.affixes.size() + " 条", n.affixes.size() + " 条", affixDiffs + "处改",
+                                true, null, null, ApotheosisCompatAdapter.ADAPTER_ID, "affix"));
+                    }
+                    int gemDiffs = ApotheosisRuleData.countProfileDiffs(
+                            ApotheosisRuleData.forEquipment("", List.of(), o.gems),
+                            ApotheosisRuleData.forEquipment("", List.of(), n.gems));
+                    if (o.gems.size() != n.gems.size() || gemDiffs > 0) {
+                        changedList.add(new Comparison("镶嵌宝石", o.gems.size(), n.gems.size(),
+                                o.gems.size() + " 颗", n.gems.size() + " 颗", "",
+                                true, null, null, ApotheosisCompatAdapter.ADAPTER_ID, "gem"));
+                    }
+                } else if (!ApotheosisRuleData.normalizeKey(o.gemItemId).equals(ApotheosisRuleData.normalizeKey(n.gemItemId))) {
+                    changedList.add(new Comparison("宝石种类", 0, 1,
+                            ApotheosisBridge.getGemDisplayName(o.gemItemId, ""),
+                            ApotheosisBridge.getGemDisplayName(n.gemItemId, ""), "已更换",
+                            true, null, null, ApotheosisCompatAdapter.ADAPTER_ID, "gem"));
+                }
+            }
+        }
+
         comparisons.addAll(changedList);
         comparisons.addAll(unchangedList);
     }
@@ -717,8 +887,7 @@ final class WorkbenchAnalysis {
         }
         if (before > 0.0001) {
             double pct = (after / before - 1.0) * 100.0;
-            String sign = pct > 0 ? "+" : "";
-            return sign + AttributeSemantic.formatCompact(pct) + "%";
+            return (pct > 0 ? "+" : "") + AttributeSemantic.formatCompact(pct) + "%";
         }
         return (diff > 0 ? "+" : "") + AttributeSemantic.formatCompact(diff);
     }
@@ -739,8 +908,121 @@ final class WorkbenchAnalysis {
         return attributes.getValue();
     }
 
+    private void appendApotheosisTooltip(ItemStack stack, ApotheosisPreview apoth) {
+        ApotheosisRuleData orig = apoth.origProfile() != null ? apoth.origProfile() : new ApotheosisRuleData();
+        ApotheosisRuleData cur = apoth.draftProfile() != null ? apoth.draftProfile() : orig;
+
+        if (apoth.gemItem()) {
+            ItemStack previewGem = ApotheosisBridge.createGemStack(cur.gemItemId, cur.rarityId);
+            List<String> gemLines = ApotheosisBridge.getGemTooltipLines(previewGem);
+            tooltipLines.add("");
+            String rCol = nearestChatColorCode(ApotheosisBridge.getRarityColor(cur.rarityId));
+            String rLine = "§7纯度: " + rCol + ApotheosisBridge.getRarityDisplayName(cur.rarityId);
+            if (!ApotheosisRuleData.normalizeKey(orig.rarityId).equals(ApotheosisRuleData.normalizeKey(cur.rarityId))) {
+                rLine += " §7(原 " + ApotheosisBridge.getRarityDisplayName(orig.rarityId) + ")";
+            }
+            tooltipLines.add(rLine);
+            int maxLines = Math.min(8, gemLines.size());
+            for (int i = 0; i < maxLines; i++) {
+                tooltipLines.add("§7" + gemLines.get(i));
+            }
+            return;
+        }
+
+        boolean hasAny = apoth.curEffectiveSockets() > 0 || apoth.origEffectiveSockets() > 0
+                || !cur.rarityId.isEmpty() || !orig.rarityId.isEmpty()
+                || !cur.affixes.isEmpty() || !orig.affixes.isEmpty()
+                || !cur.gems.isEmpty() || !orig.gems.isEmpty();
+        if (!hasAny) return;
+
+        tooltipLines.add("");
+        String rarityText = ApotheosisBridge.getRarityDisplayName(cur.rarityId);
+        String rCol = !cur.rarityId.isEmpty() ? nearestChatColorCode(ApotheosisBridge.getRarityColor(cur.rarityId)) : "§7";
+        boolean rarityChanged = !ApotheosisRuleData.normalizeKey(orig.rarityId).equals(ApotheosisRuleData.normalizeKey(cur.rarityId));
+        if (!cur.rarityId.isEmpty() || rarityChanged) {
+            String header = "§6◆ 神化 · " + rCol + rarityText;
+            if (rarityChanged) {
+                header += " §7(原 " + ApotheosisBridge.getRarityDisplayName(orig.rarityId) + ")";
+            }
+            tooltipLines.add(header);
+        } else {
+            tooltipLines.add("§6◆ 神化属性");
+        }
+
+        // Affix preview lines
+        Map<String, Float> origAffixMap = ApotheosisRuleData.toAffixMap(orig.affixes);
+        Set<String> keptAffixes = new LinkedHashSet<>();
+        for (AffixEntry e : cur.affixes) {
+            if (e == null || e.affixId == null || e.affixId.isBlank()) continue;
+            String low = e.affixId.toLowerCase(Locale.ROOT);
+            keptAffixes.add(low);
+            String desc = ApotheosisBridge.getAffixEffectDescription(stack, cur.rarityId, e.affixId, e.level);
+            int pct = ApotheosisRuleData.levelToPercent(e.level);
+            Float oldLv = origAffixMap.get(low);
+            if (oldLv == null) {
+                tooltipLines.add("§e  • " + desc + " §7[" + pct + "%] §a★");
+            } else if (Math.abs(oldLv - e.level) > 0.0005f) {
+                int oldPct = ApotheosisRuleData.levelToPercent(oldLv);
+                tooltipLines.add("§e  • " + desc + " §8" + oldPct + "%→" + (pct > oldPct ? "§a" : "§c") + pct + "%");
+            } else {
+                tooltipLines.add("§e  • " + desc + " §8[" + pct + "%]");
+            }
+        }
+        for (AffixEntry old : orig.affixes) {
+            if (old == null || old.affixId == null) continue;
+            if (!keptAffixes.contains(old.affixId.toLowerCase(Locale.ROOT))) {
+                String desc = ApotheosisBridge.getAffixEffectDescription(stack, orig.rarityId, old.affixId, old.level);
+                tooltipLines.add("§c  × §8" + desc);
+            }
+        }
+
+        // Socket & Gem preview lines
+        int curSockets = Math.max(0, apoth.curEffectiveSockets());
+        int origSockets = Math.max(0, apoth.origEffectiveSockets());
+        if (curSockets > 0 || origSockets > 0 || !cur.gems.isEmpty()) {
+            String sockTitle = "§7  宝石槽: §f" + cur.gems.size() + "/" + curSockets;
+            if (origSockets != curSockets) {
+                sockTitle += " §8(原 " + origSockets + " 孔)";
+            }
+            tooltipLines.add(sockTitle);
+            for (int i = 0; i < cur.gems.size(); i++) {
+                GemSlotEntry g = cur.gems.get(i);
+                ItemStack gemStack = ApotheosisBridge.materializeGemStack(g);
+                String gCol = nearestChatColorCode(ApotheosisBridge.getRarityColor(g.rarityId));
+                String gName = ApotheosisBridge.getGemDisplayName(g.gemId, g.rarityId);
+                String bonus = ApotheosisBridge.getGemBonusDescription(stack, gemStack);
+                tooltipLines.add(gCol + "  ◆ " + gName + (bonus.isEmpty() ? "" : " §7(" + bonus + ")"));
+            }
+            int empty = apoth.emptyEffectiveSockets(cur.gems.size());
+            if (empty > 0) {
+                tooltipLines.add("§8  ◇ 空插槽 ×" + empty);
+            }
+        }
+    }
+
+    private static String nearestChatColorCode(int argb) {
+        int r = (argb >> 16) & 0xFF;
+        int g = (argb >> 8) & 0xFF;
+        int b = argb & 0xFF;
+        ChatFormatting best = ChatFormatting.WHITE;
+        int bestDist = Integer.MAX_VALUE;
+        for (ChatFormatting cf : ChatFormatting.values()) {
+            if (!cf.isColor() || cf.getColor() == null) continue;
+            int cr = (cf.getColor() >> 16) & 0xFF;
+            int cg = (cf.getColor() >> 8) & 0xFF;
+            int cb = cf.getColor() & 0xFF;
+            int d = (r - cr) * (r - cr) + (g - cg) * (g - cg) + (b - cb) * (b - cb);
+            if (d < bestDist) {
+                bestDist = d;
+                best = cf;
+            }
+        }
+        return "§" + best.getChar();
+    }
+
     private List<String> describeData(ItemStack stack, int width,
                                       List<EnchantmentEntry> origEnchants, @Nullable List<EnchantmentEntry> draftEnchants,
+                                      @Nullable ApotheosisPreview apoth,
                                       boolean draft) {
         List<String> lines = new ArrayList<>();
         lines.add(draft ? "未保存的修饰器" : "当前生效修饰器");
@@ -761,6 +1043,36 @@ final class WorkbenchAnalysis {
             } else {
                 for (EnchantmentEntry e : draftEnchants) {
                     lines.addAll(VaeDrawHelper.wrap("  " + e.enchantmentId + " Lv." + e.level, width));
+                }
+            }
+        }
+        if (apoth != null && apoth.supported()) {
+            boolean hasApothChange = apoth.socketsModified()
+                    || (apoth.draftProfile() != null
+                    && ApotheosisRuleData.countProfileDiffs(apoth.origProfile(), apoth.draftProfile()) > 0);
+            if (hasApothChange) {
+                lines.add("");
+                lines.add("待写入神化配置");
+                if (!apoth.gemItem()) {
+                    lines.add("  base sockets: " + apoth.origSockets() + " -> " + apoth.curSockets());
+                    if (apoth.origEffectiveSockets() != apoth.origSockets() || apoth.curEffectiveSockets() != apoth.curSockets()) {
+                        lines.add("  effective sockets: " + apoth.origEffectiveSockets() + " -> " + apoth.curEffectiveSockets());
+                    }
+                }
+                if (apoth.draftProfile() != null) {
+                    ApotheosisRuleData p = apoth.draftProfile();
+                    if (apoth.gemItem()) {
+                        lines.addAll(VaeDrawHelper.wrap("  gem: " + p.gemItemId + " (" + p.rarityId + ")", width));
+                    } else {
+                        lines.addAll(VaeDrawHelper.wrap("  rarity: " + (p.rarityId.isEmpty() ? "<清空>" : p.rarityId), width));
+                        for (AffixEntry a : p.affixes) {
+                            lines.addAll(VaeDrawHelper.wrap("  affix: " + a.affixId + " = "
+                                    + ApotheosisRuleData.levelToPercent(a.level) + "%", width));
+                        }
+                        for (GemSlotEntry g : p.gems) {
+                            lines.addAll(VaeDrawHelper.wrap("  gem: " + g.gemId + " @ " + g.rarityId, width));
+                        }
+                    }
                 }
             }
         }

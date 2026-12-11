@@ -6,13 +6,14 @@ import net.minecraft.client.renderer.RenderType;
 import org.joml.Matrix4f;
 
 /**
- * Small, theme-colored vector icons in a shared 24-unit coordinate system.
- * Automatically computes each icon's true path bounding box so drawCentered(...)
- * places every glyph optically dead-center inside any button regardless of size.
+ * Dual-style UI icons:
+ * - Basic UI controls & utility actions (save, import/export, search, chevrons, etc.) use crisp vector polylines.
+ * - Game-content icons (gems, crowns, enchant/spell sparkles, mana bolt, spell link, equipment, backpack,
+ *   item library, single-item cube, global-items globe) use hand-crafted 1:1 logical pixel art with 3-tone shading.
  */
 enum VaeIcon {
+    // ===== Basic UI & Utility Icons (Vector Style) =====
     EDIT(4,16, 4,20, 8,20, 20,8, 16,4, 4,16, -1, 13,7, 17,11),
-    LIBRARY(3,5, 10,5, 12,8, 21,8, 21,19, 3,19, 3,5),
     CHART(4,4, 4,20, 20,20, -1, 8,16, 8,12, -1, 13,16, 13,8, -1, 18,16, 18,5),
     LAYERS(3,8, 12,3, 21,8, 12,13, 3,8, -1, 3,12, 12,17, 21,12, -1, 3,16, 12,21, 21,16),
     SEARCH(16,10, 15,6, 12,4, 8,4, 5,6, 4,10, 5,14, 8,16, 12,16, 15,14, 16,10, -1, 15,15, 21,21),
@@ -34,33 +35,140 @@ enum VaeIcon {
     CHEVRON_LEFT(15,6, 9,12, 15,18),
     ARROW_UP(12,19, 12,5, -1, 7,10, 12,5, 17,10),
     ARROW_DOWN(12,5, 12,19, -1, 7,14, 12,19, 17,14),
-    BOLT(14,2, 6,13, 12,13, 10,22, 18,11, 12,11, 14,2),
     SWAP(4,8, 19,8, -1, 15,4, 19,8, 15,12, -1, 20,16, 5,16, -1, 9,12, 5,16, 9,20),
-    GLOBE(12,3, 18,5, 21,12, 18,19, 12,21, 6,19, 3,12, 6,5, 12,3, -1, 3,12, 21,12, -1, 12,3, 16,12, 12,21, -1, 12,3, 8,12, 12,21),
-    CUBE(12,3, 20,7, 20,17, 12,21, 4,17, 4,7, 12,3, -1, 4,7, 12,11, 20,7, -1, 12,11, 12,21),
-    BACKPACK(8,5, 16,5, 19,8, 19,20, 5,20, 5,8, 8,5, -1, 10,5, 10,3, 14,3, 14,5, -1, 5,11, 19,11, -1, 9,8, 9,13, -1, 15,8, 15,13, -1, 8,15, 16,15, 16,20, 8,20, 8,15, -1, 3,13, 5,13, -1, 3,13, 3,18, 5,18, -1, 19,13, 21,13, 21,18, 19,18),
-    SPARKLE(12,2, 14,10, 22,12, 14,14, 12,22, 10,14, 2,12, 10,10, 12,2),
     BOOKMARK(6,4, 18,4, 18,20, 12,15, 6,20, 6,4),
     FILTER(4,5, 20,5, 14,12, 14,19, 10,17, 10,12, 4,5),
     EYE(3,12, 7,7, 12,6, 17,7, 21,12, 17,17, 12,18, 7,17, 3,12, -1, 12,9, 15,12, 12,15, 9,12, 12,9),
     EYE_OFF(4,4, 20,20, -1, 3,12, 7,7, 12,6, 17,7, 21,12, -1, 7,17, 12,18, 17,17),
-    LINK(10,14, 14,10, -1, 12,7, 15,4, 19,4, 20,5, 20,9, 17,12, 15,12, -1, 12,17, 9,20, 5,20, 4,19, 4,15, 7,12, 9,12),
     LOCK(6,11, 18,11, 18,20, 6,20, 6,11, -1, 8,11, 8,7, 10,5, 14,5, 16,7, 16,11, -1, 12,14, 12,17),
-    EQUIP(12,3, 19,6, 19,12, 15,18, 12,21, 9,18, 5,12, 5,6, 12,3),
     WHEEL(12,3, 18,6, 21,12, 18,18, 12,21, 6,18, 3,12, 6,6, 12,3, -1, 12,9, 15,12, 12,15, 9,12, 12,9, -1, 12,3, 12,9, -1, 12,15, 12,21, -1, 3,12, 9,12, -1, 15,12, 21,12),
     CLOCK(12,3, 18,6, 21,12, 18,18, 12,21, 6,18, 3,12, 6,6, 12,3, -1, 12,7, 12,12, 16,14),
     DOWNLOAD(12,4, 12,15, -1, 8,11, 12,15, 16,11, -1, 5,16, 5,19, 19,19, 19,16),
     UPLOAD(12,15, 12,4, -1, 8,8, 12,4, 16,8, -1, 5,16, 5,19, 19,19, 19,16),
     SLIDERS(4,7, 9,7, -1, 13,7, 20,7, -1, 11,5, 11,9, -1, 4,17, 13,17, -1, 17,17, 20,17, -1, 15,15, 15,19),
-    CROWN(4,18, 5,8, 9,13, 12,6, 15,13, 19,8, 20,18, 4,18);
+
+    // ===== In-Game Content Icons (Pixel-Art Style) =====
+    LIBRARY(
+            ".+++.....",
+            "+#+#####.",
+            "#++++++#o",
+            "########o",
+            "#oooooo#o",
+            "#oooooo#o",
+            "#oooooo#o",
+            "########o"
+    ),
+    BOLT(
+            "....##.",
+            "...+#+.",
+            "..+#+..",
+            ".+#+##.",
+            "+#+++#.",
+            "...+#..",
+            "..+#...",
+            ".##....",
+            ".#....."
+    ),
+    GLOBE(
+            "..#####..",
+            ".#.ooo.#.",
+            "#.o.o.o.#",
+            "#.o.o.o.#",
+            "#ooooooo#",
+            "#.o.o.o.#",
+            "#.o.o.o.#",
+            ".#.ooo.#.",
+            "..#####.."
+    ),
+    CUBE(
+            "...+++...",
+            ".+++++++.",
+            "+++++++++",
+            "###+++ooo",
+            "####+oooo",
+            "####+oooo",
+            "####+oooo",
+            ".###+ooo.",
+            "...###..."
+    ),
+    BACKPACK(
+            "...###...",
+            "..#...#..",
+            ".#######.",
+            "#+++++++#",
+            "##o###o##",
+            "#..#.#..#",
+            "#ooooooo#",
+            "#o#+++#o#",
+            ".#######."
+    ),
+    SPARKLE(
+            "....o....",
+            "....#....",
+            "...+#+...",
+            "..+#+##..",
+            "o##+++##o",
+            "..##+#+..",
+            "...+#+...",
+            "....#....",
+            "....o...."
+    ),
+    LINK(
+            "....####.",
+            "...#...+#",
+            "...#....#",
+            "...#.+..#",
+            ".####.##.",
+            "#..+.#...",
+            "#....#...",
+            "#+...#...",
+            ".####...."
+    ),
+    EQUIP(
+            ".#######.",
+            "#+++##oo#",
+            "#++###oo#",
+            "#++###oo#",
+            "#++###oo#",
+            ".#+###o#.",
+            "..#+##o..",
+            "...###...",
+            "....#...."
+    ),
+    CROWN(
+            "....+....",
+            "#..+#+..#",
+            "##+#+#+##",
+            "#+++++++#",
+            "#+#o#o#+#",
+            "#ooooooo#",
+            "#########"
+    ),
+    GEM(
+            "..#####..",
+            ".#+++##o.",
+            "#++###+o#",
+            "#+####oo#",
+            ".#+##oo#.",
+            "..##oo#..",
+            "...#o#...",
+            "....#...."
+    );
 
     private final int[] path;
     private final float centerX;
     private final float centerY;
     private final float spanX;
 
+    private final String[] pixelRows;
+    private final int pixelWidth;
+    private final int pixelHeight;
+
     VaeIcon(int... path) {
         this.path = path;
+        this.pixelRows = null;
+        this.pixelWidth = 0;
+        this.pixelHeight = 0;
         float minX = 24f, maxX = 0f, minY = 24f, maxY = 0f;
         for (int i = 0; i < path.length;) {
             if (path[i] == -1) {
@@ -79,8 +187,33 @@ enum VaeIcon {
         this.spanX = Math.max(4f, maxX - minX + 2.0f);
     }
 
-    /** Visual glyph width (excluding empty 24-unit padding) for optical icon+label centering. */
+    VaeIcon(String... rows) {
+        this.path = null;
+        this.centerX = 0f;
+        this.centerY = 0f;
+        this.spanX = 0f;
+        this.pixelRows = rows;
+        this.pixelHeight = rows.length;
+        int maxW = 0;
+        for (String r : rows) {
+            if (r.length() > maxW) maxW = r.length();
+        }
+        this.pixelWidth = maxW;
+    }
+
+    boolean isPixelArt() {
+        return pixelRows != null;
+    }
+
+    private int pixelScale(float size) {
+        return size >= 16f ? Math.max(1, Math.round(size / 9f)) : 1;
+    }
+
+    /** Visual glyph width (excluding empty padding) for optical icon+label centering. */
     float visualWidth(float size) {
+        if (pixelRows != null) {
+            return pixelWidth * pixelScale(size);
+        }
         if (this == ADD || this == MINUS) {
             return size * 0.68f;
         }
@@ -93,6 +226,81 @@ enum VaeIcon {
 
     /** Draws the icon with its true visual bounding box centered at (cx, cy). */
     void drawCentered(GuiGraphics graphics, float cx, float cy, float size, int color) {
+        if (pixelRows != null) {
+            drawPixelArtCentered(graphics, cx, cy, size, color);
+        } else {
+            drawVectorCentered(graphics, cx, cy, size, color);
+        }
+    }
+
+    private void drawPixelArtCentered(GuiGraphics graphics, float cx, float cy, float size, int color) {
+        int a = (color >>> 24) & 0xFF;
+        if (a == 0) return;
+
+        int scale = pixelScale(size);
+        int startX = Math.round(cx - pixelWidth * scale * 0.5f);
+        int startY = Math.round(cy - pixelHeight * scale * 0.5f);
+
+        int r = (color >>> 16) & 0xFF;
+        int g = (color >>> 8) & 0xFF;
+        int b = color & 0xFF;
+        int lum = (r * 77 + g * 150 + b * 29) >> 8;
+
+        int mainColor = color;
+        int lightColor;
+        int shadeColor;
+        if (lum < 72) {
+            int lr = Math.min(255, r + 32);
+            int lg = Math.min(255, g + 28);
+            int lb = Math.min(255, b + 24);
+            lightColor = (a << 24) | (lr << 16) | (lg << 8) | lb;
+            shadeColor = (Math.max(1, (a * 145) / 255) << 24) | (r << 16) | (g << 8) | b;
+        } else {
+            int lr = Math.min(255, r + ((255 - r) * 42) / 100);
+            int lg = Math.min(255, g + ((255 - g) * 42) / 100);
+            int lb = Math.min(255, b + ((255 - b) * 42) / 100);
+            lightColor = (a << 24) | (lr << 16) | (lg << 8) | lb;
+
+            int sr = (r * 64) / 100;
+            int sg = (g * 64) / 100;
+            int sb = (b * 64) / 100;
+            shadeColor = (a << 24) | (sr << 16) | (sg << 8) | sb;
+        }
+
+        VertexConsumer vertices = graphics.bufferSource().getBuffer(RenderType.gui());
+        Matrix4f pose = graphics.pose().last().pose();
+
+        for (int row = 0; row < pixelHeight; row++) {
+            String line = pixelRows[row];
+            int len = line.length();
+            int col = 0;
+            while (col < len) {
+                char token = line.charAt(col);
+                if (token == '.' || token == ' ') {
+                    col++;
+                    continue;
+                }
+                int runEnd = col + 1;
+                while (runEnd < len && line.charAt(runEnd) == token) {
+                    runEnd++;
+                }
+                int colColor = switch (token) {
+                    case '+' -> lightColor;
+                    case 'o' -> shadeColor;
+                    default -> mainColor;
+                };
+                float x0 = startX + col * scale;
+                float y0 = startY + row * scale;
+                float x1 = startX + runEnd * scale;
+                float y1 = y0 + scale;
+                emitQuad(vertices, pose, x0, y0, x1, y1, colColor);
+                col = runEnd;
+            }
+        }
+        graphics.flush();
+    }
+
+    private void drawVectorCentered(GuiGraphics graphics, float cx, float cy, float size, int color) {
         VertexConsumer vertices = graphics.bufferSource().getBuffer(RenderType.gui());
         Matrix4f pose = graphics.pose().last().pose();
 

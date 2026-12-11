@@ -469,6 +469,47 @@ public final class VaeDrawHelper {
         return textWidth(label);
     }
 
+    /** Pixel diamond socket pips representing Apotheosis gem sockets (filled vs empty). */
+    static int drawGemSocketPips(GuiGraphics gg, int x, int y, int filled, int total, int maxPips, int accentColor) {
+        int clampedTotal = Math.max(0, total);
+        int clampedFilled = Math.max(0, Math.min(filled, Math.max(clampedTotal, filled)));
+        if (clampedTotal <= 0) {
+            // Subtle empty diamond outline
+            drawDiamondSocket(gg, x, y + 1, false, VaeTheme.TEXT_DISABLED);
+            return 9;
+        }
+        if (clampedTotal <= maxPips) {
+            int cx = x;
+            for (int i = 0; i < clampedTotal; i++) {
+                boolean has = i < clampedFilled;
+                drawDiamondSocket(gg, cx, y + 1, has, has ? accentColor : VaeTheme.BEVEL_LIGHT);
+                cx += 9;
+            }
+            return cx - x;
+        }
+        String label = clampedFilled + "/" + clampedTotal + "孔";
+        drawText(gg, label, x, y, clampedFilled > 0 ? accentColor : VaeTheme.TEXT_SECONDARY);
+        return textWidth(label);
+    }
+
+    private static void drawDiamondSocket(GuiGraphics gg, int x, int y, boolean filled, int coreColor) {
+        // 7x7 pixel diamond silhouette with recessed socket border
+        gg.fill(x + 3, y, x + 4, y + 1, VaeTheme.INSET_DARK);
+        gg.fill(x + 2, y + 1, x + 5, y + 2, VaeTheme.INSET_DARK);
+        gg.fill(x + 1, y + 2, x + 6, y + 5, VaeTheme.INSET_DARK);
+        gg.fill(x + 2, y + 5, x + 5, y + 6, VaeTheme.INSET_LIGHT);
+        gg.fill(x + 3, y + 6, x + 4, y + 7, VaeTheme.INSET_LIGHT);
+        if (filled) {
+            gg.fill(x + 3, y + 1, x + 4, y + 6, coreColor);
+            gg.fill(x + 2, y + 2, x + 5, y + 5, coreColor);
+            gg.fill(x + 3, y + 2, x + 4, y + 3, VaeTheme.TEXT_PRIMARY);
+        } else {
+            gg.fill(x + 3, y + 1, x + 4, y + 6, VaeTheme.BG_INPUT);
+            gg.fill(x + 2, y + 2, x + 5, y + 5, VaeTheme.BG_INPUT);
+            gg.fill(x + 3, y + 3, x + 4, y + 4, coreColor);
+        }
+    }
+
     static void drawStrikethrough(GuiGraphics gg, int x, int y, int width, int color) {
         if (width <= 0) return;
         gg.fill(x, y + 4, x + width, y + 5, color);

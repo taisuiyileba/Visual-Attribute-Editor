@@ -15,8 +15,8 @@ import urllib.error
 import urllib.request
 import uuid
 import zipfile
-from release_common import ROOT, mod_id, mod_version, release_config, release_jar
 
+ROOT = Path(__file__).resolve().parent
 API = 'https://minecraft.curseforge.com/api'
 FORBIDDEN_PREFIXES = (
     'top/theillusivec4/',
@@ -26,17 +26,36 @@ FORBIDDEN_PREFIXES = (
 )
 
 
+RELEASE_NOTES = {
+    '1.1.0': """\
+- 新增单件可视化附魔编辑：支持为任意物品、附魔书及普通书（自动转换为附魔书）添加、调整等级或移除原版与第三方模组附魔，提供拼音/同义词/来源模组检索、智能适配筛选、原版冲突提示（支持强制共存）以及完整无损回滚。 Added a visual single-item Enchantment Editor supporting vanilla, Enchanted Books (including automatic Book-to-Enchanted-Book conversion), and modded enchantments, with Pinyin/synonym/mod search, compatibility filtering, non-blocking conflict hints, custom levels, and lossless rollback.
+- 接入 Forge 原生更新检查（`updateJSONURL`）与主页链接（`displayURL`），在主菜单 Mods 列表提供无打扰的新版本提醒。 Added Forge native update checking (`updateJSONURL`) and mod homepage link (`displayURL`) for non-intrusive update badges in the Mods screen.""",
+    '1.1.1': """\
+- 新增可选神化（Apotheosis）适配：单件装备可编辑稀有度、词缀及强度，替换镶嵌宝石并调整纯度；同类与批量规则可设置基础孔数。Added optional Apotheosis support: edit equipment rarity, affixes and rolls, replace socketed gems, and adjust gem purity. Item-wide and batch rules can set base socket counts.
+- 工作台新增按模块浏览和快捷操作。右侧现在预览神化草稿对角色属性和预估 DPS 的影响，并按事件生效后的实际孔数显示容量。普通物品提示不再附加 VAE 修改徽章。Browse the workbench by module and use context-sensitive actions. The inspector previews draft changes to character stats and estimated DPS, and shows event-adjusted socket capacity. Inventory tooltips no longer carry VAE modification badges.
+- 单件编辑不会把神化词缀或宝石加成写死在原版属性中；套用模板或编辑、拆分一叠宝石后分别镶嵌，也能保留独立加成。Instance edits keep affix and gem bonuses separate from stored vanilla attributes. Gems retain independent bonuses when applying presets or socketing gems split from an edited stack.
+- 两个 TOML 配置移至 `config/vae/`。新安装默认使用全局规则；升级保留旧文件并尊重显式设置的 `false`，新旧并存时优先使用新文件。旧世界规则与备份不会移动或合并。Both TOMLs now live under `config/vae/`. Global rule storage is the default. Existing files at the new paths take priority; upgrades keep the old TOMLs and respect an explicit `false`. World rules and backups are not moved or merged.""",
+}
+
+
+def gradle_property(name, root=ROOT):
+    for line in (root / 'gradle.properties').read_text(encoding='utf-8').splitlines():
+        key, separator, value = line.partition('=')
+        if separator and key.strip() == name:
+            return value.strip()
+    raise ValueError(f'{name} is missing from gradle.properties')
+
+
 def prepare(root=ROOT, release_type=None):
-    config = release_config(root)
-    version = mod_version(root)
-    expected_mod_id = mod_id(root)
-    jar = release_jar(root)
+    config = json.loads((root / 'curseforge.json').read_text(encoding='utf-8'))
+    version = gradle_property('mod_version', root)
+    expected_mod_id = gradle_property('mod_id', root)
+    jar = root / 'build/libs' / f"{config['artifact']}-{version}.jar"
     if not jar.is_file():
         raise FileNotFoundError(f"Built jar not found: {jar}. Run './gradlew build' first.")
-    changelog_path = root / f'CHANGELOG-{version}.md'
-    changelog = changelog_path.read_text(encoding='utf-8').replace('\r\n', '\n').strip()
-    if not changelog.startswith(f'# {version}\n'):
-        raise ValueError(f'Changelog heading in {changelog_path.name} does not match {version}')
+    if version not in RELEASE_NOTES:
+        raise ValueError(f'Add release notes for {version} to RELEASE_NOTES in publish.py')
+    changelog = f'# {version}\n\n{RELEASE_NOTES[version]}'
     metadata_file = 'META-INF/' + ('mods.toml' if config['loader'] == 'Forge' else 'neoforge.mods.toml')
     with zipfile.ZipFile(jar) as archive:
         names = archive.namelist()
@@ -190,8 +209,7 @@ def upload(plan, token):
         if previous.get('file_id'):
             print(f"Already uploaded: {previous['url']}")
             return previous
-        if previous.get('status') in ['uploading', 'unknown']:
-            raise ValueError(f'Previous upload outcome needs checking on CurseForge before retrying: {receipt_path}')
+        raise ValueError(f'Existing upload receipt needs checking on CurseForge before retrying: {receipt_path}')
     body, content_type = multipart(plan['metadata'], plan['jar'])
     request = urllib.request.Request(
         f"{API}/projects/{config['project_id']}/upload-file", data=body, method='POST', headers={
@@ -199,7 +217,10 @@ def upload(plan, token):
             'User-Agent': f"VisualAttributeEditor-release/{plan['version']}",
         })
     receipt = dict(identity, status='uploading')
-    save_receipt(receipt_path, receipt)
+    # Reserve this version exclusively, including across concurrent invocations.
+    receipt_path.parent.mkdir(parents=True, exist_ok=True)
+    with receipt_path.open('x', encoding='utf-8') as marker:
+        json.dump(receipt, marker, indent=2)
     try:
         with urllib.request.urlopen(request, timeout=120) as response:
             result = json.load(response)
@@ -207,15 +228,9 @@ def upload(plan, token):
         if not isinstance(file_id, int) or file_id <= 0:
             raise ValueError('Upload response did not contain a valid CurseForge file ID')
     except urllib.error.HTTPError as error:
-        detail = ''
-        try:
-            detail = error.read().decode('utf-8', errors='replace').strip()
-        except OSError:
-            pass
-        receipt.update(status='failed', http_status=error.code)
+        receipt.update(status='unknown', http_status=error.code)
         save_receipt(receipt_path, receipt)
-        suffix = f': {detail}' if detail else ''
-        raise RuntimeError(f"CurseForge rejected {plan['jar'].name}: HTTP {error.code}{suffix}") from None
+        raise RuntimeError(f"Upload returned HTTP {error.code}; check the author dashboard before retrying.") from None
     except (OSError, ValueError):
         receipt['status'] = 'unknown'
         save_receipt(receipt_path, receipt)
@@ -231,12 +246,15 @@ def main():
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check', action='store_true', help='Explicit offline preflight (the default)')
     parser.add_argument('--upload', action='store_true', help='Upload after validation; default only previews metadata')
-    parser.add_argument('--sync-updates', action='store_true', help='Sync Forge updates.json from CHANGELOG-<version>.md')
+    parser.add_argument('--sync-updates', action='store_true', help='Sync Forge updates.json from the embedded release notes')
     parser.add_argument('--tokens', type=Path, help='BossesRiseDelight-compatible api_tokens.json; never copied or logged')
     parser.add_argument('--release-type', choices=['release', 'beta', 'alpha'],
                         help='Override CurseForge release type (defaults to curseforge.json or release)')
     args = parser.parse_args()
+    if args.check and (args.upload or args.sync_updates):
+        parser.error('--check cannot be combined with write actions')
     plan = prepare(ROOT, release_type=args.release_type)
     print(json.dumps({
         'project_id': plan['config']['project_id'], 'jar': str(plan['jar']),

@@ -11,12 +11,9 @@ logs/
 *.log
 usernamecache.json
 
-# Release build artifacts and CurseForge upload receipts (keep tracked release assets)
-/release/curseforge-*.json
-/release/*.tmp
-/release/*.jar
-/release/*.zip
-/release/SHA256SUMS.txt
+# Local release materials and tooling
+/release/
+/tools/
 
 # Local publishing credentials
 /api_tokens.json

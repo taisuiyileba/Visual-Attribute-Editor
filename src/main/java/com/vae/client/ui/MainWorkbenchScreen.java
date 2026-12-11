@@ -5,6 +5,15 @@ import com.vae.client.ClientRuleState;
 import com.vae.compat.CompatManager;
 import com.vae.compat.INbtCompatAdapter;
 import com.vae.compat.NbtPropertyDef;
+import com.vae.compat.apotheosis.ApotheosisBridge;
+import com.vae.compat.apotheosis.ApotheosisBridge.AffixInfo;
+import com.vae.compat.apotheosis.ApotheosisBridge.EquipmentState;
+import com.vae.compat.apotheosis.ApotheosisBridge.GemInfo;
+import com.vae.compat.apotheosis.ApotheosisBridge.RarityInfo;
+import com.vae.compat.apotheosis.ApotheosisCompatAdapter;
+import com.vae.compat.apotheosis.ApotheosisRuleData;
+import com.vae.compat.apotheosis.ApotheosisRuleData.AffixEntry;
+import com.vae.compat.apotheosis.ApotheosisRuleData.GemSlotEntry;
 import com.vae.compat.curios.CuriosBridge;
 import com.vae.compat.enchantment.EnchantmentBridge;
 import com.vae.compat.enchantment.EnchantmentBridge.EnchantmentInfo;
@@ -107,10 +116,9 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
     private BrowserFilterLogic.SourceScope sourceScope = BrowserFilterLogic.SourceScope.MY_GEAR;
     private BrowserFilterLogic.ModifyFilter modifyFilter = BrowserFilterLogic.ModifyFilter.ALL;
     private boolean categoryFiltersExpanded = true;
-    private boolean compactMode;
     private boolean instanceMode;
     private boolean advancedMode;
-    private boolean libraryOpen;
+    private boolean libraryOpen = true;
     private boolean inspectorOpen = true;
     private EditorNarrowView narrowView = EditorNarrowView.EDITOR;
 
@@ -160,6 +168,11 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
     private String loadedSpellSig = "";
     private List<NbtPropertyRule> savedRawIronsRules = List.of();
     private boolean spellsCollapsed = false;
+    @Nullable
+    private EditableApothDraft apothDraft;
+    private String loadedApothSig = "";
+    private boolean apothCollapsed = false;
+    private EditorSection activeSection = EditorSection.ALL;
     private final Deque<DraftSnapshot> draftUndo = new ArrayDeque<>();
     private final Deque<DraftSnapshot> draftRedo = new ArrayDeque<>();
     private DraftSnapshot baselineDraftSnapshot;
@@ -170,6 +183,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
     private final VaeScrollbar presetScrollbar = new VaeScrollbar();
     private int draggingRowIndex = -1;
     private int draggingNbtIndex = -1;
+    private int draggingApothAffixIndex = -1;
     private int draggingSliderX = 0;
     private int draggingSliderW = 80;
 
@@ -181,6 +195,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
     private int pendingInlineOpenIdx = -1;
 
     private int draftChanges;
+    private boolean hasPresetEntries;
     private String awaitingSave;
     @Nullable
     private UUID instanceRequestId;
@@ -206,6 +221,8 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
     private ButtonRect slotBtnRect;
     private ButtonRect presetBtnRect;
     private ButtonRect scaleBtnRect;
+    @Nullable
+    private ButtonRect apothRarityBtnRect;
 
     private final List<ButtonRect> topButtons = new ArrayList<>();
     private final List<ButtonRect> bottomButtons = new ArrayList<>();
@@ -216,12 +233,13 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
     private final List<RowHitZone> activeRowZones = new ArrayList<>();
     private final List<EnchantRowHitZone> activeEnchantZones = new ArrayList<>();
     private final List<SpellRowHitZone> activeSpellZones = new ArrayList<>();
+    private final List<ApothAffixHitZone> activeApothAffixZones = new ArrayList<>();
+    private final List<ApothGemHitZone> activeApothGemZones = new ArrayList<>();
 
     private MainWorkbenchScreen(ItemStack initialStack, int invSlot, String curioSlotId, int curioSlotIndex,
-                                boolean compact, boolean preferInstance, BrowserFilterLogic.SourceScope initialScope) {
+                                boolean preferInstance, BrowserFilterLogic.SourceScope initialScope) {
         super(Component.literal("可视化属性编辑器"));
-        this.compactMode = compact;
-        this.libraryOpen = !compact;
+        this.libraryOpen = true;
         this.sourceScope = initialScope;
         this.boundInventorySlot = invSlot;
         this.boundCurioSlotId = curioSlotId != null ? curioSlotId : "";
@@ -241,31 +259,31 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         LocalPlayer p = mc.player;
         ItemStack held = p != null ? p.getMainHandItem() : ItemStack.EMPTY;
         if (!held.isEmpty()) {
-            return new MainWorkbenchScreen(held, EditInstanceStackC2SPacket.SLOT_MAINHAND, "", -1, false, false, BrowserFilterLogic.SourceScope.MY_GEAR);
+            return new MainWorkbenchScreen(held, EditInstanceStackC2SPacket.SLOT_MAINHAND, "", -1, false, BrowserFilterLogic.SourceScope.MY_GEAR);
         }
         boolean hasAnyGear = p != null && (!CuriosBridge.getEquippedCurios(p).isEmpty() || !p.getInventory().isEmpty());
-        return new MainWorkbenchScreen(new ItemStack(Items.DIAMOND_SWORD), -999, "", -1, false, false,
+        return new MainWorkbenchScreen(new ItemStack(Items.DIAMOND_SWORD), -999, "", -1, false,
                 hasAnyGear ? BrowserFilterLogic.SourceScope.MY_GEAR : BrowserFilterLogic.SourceScope.CATALOG);
     }
 
-    public static MainWorkbenchScreen forInventoryItem(ItemStack stack, int invSlot, boolean quickCompact) {
-        boolean preferInst = quickCompact && VaeConfig.CLIENT.preferInstanceModeOnHeldHotkey.get();
+    public static MainWorkbenchScreen forInventoryItem(ItemStack stack, int invSlot, boolean fromHeldHotkey) {
+        boolean preferInst = fromHeldHotkey && VaeConfig.CLIENT.preferInstanceModeOnHeldHotkey.get();
         if (InstanceNbtEditor.hasInstanceSnapshot(stack)) {
             preferInst = true;
         }
-        return new MainWorkbenchScreen(stack, invSlot, "", -1, quickCompact, preferInst, BrowserFilterLogic.SourceScope.MY_GEAR);
+        return new MainWorkbenchScreen(stack, invSlot, "", -1, preferInst, BrowserFilterLogic.SourceScope.MY_GEAR);
     }
 
-    public static MainWorkbenchScreen forCurioItem(ItemStack stack, String curioSlotId, int curioSlotIndex, boolean quickCompact) {
-        boolean preferInst = quickCompact && VaeConfig.CLIENT.preferInstanceModeOnHeldHotkey.get();
+    public static MainWorkbenchScreen forCurioItem(ItemStack stack, String curioSlotId, int curioSlotIndex, boolean fromHeldHotkey) {
+        boolean preferInst = fromHeldHotkey && VaeConfig.CLIENT.preferInstanceModeOnHeldHotkey.get();
         if (InstanceNbtEditor.hasInstanceSnapshot(stack)) {
             preferInst = true;
         }
-        return new MainWorkbenchScreen(stack, -999, curioSlotId, curioSlotIndex, quickCompact, preferInst, BrowserFilterLogic.SourceScope.MY_GEAR);
+        return new MainWorkbenchScreen(stack, -999, curioSlotId, curioSlotIndex, preferInst, BrowserFilterLogic.SourceScope.MY_GEAR);
     }
 
     public static MainWorkbenchScreen forGlobalItem(ItemStack stack) {
-        return new MainWorkbenchScreen(stack, -999, "", -1, false, false, BrowserFilterLogic.SourceScope.CATALOG);
+        return new MainWorkbenchScreen(stack, -999, "", -1, false, BrowserFilterLogic.SourceScope.CATALOG);
     }
 
     private boolean hasBoundLiveStack() {
@@ -338,9 +356,8 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
     }
 
     private void computeLayout() {
-        boolean singleQuick = compactMode && workspace == Workspace.EDITOR;
-        winW = Math.min(singleQuick ? 660 : 1080, vWidth - 2 * GAP);
-        winH = Math.min(singleQuick ? 400 : 650, vHeight - 2 * GAP);
+        winW = Math.min(1080, vWidth - 2 * GAP);
+        winH = Math.min(650, vHeight - 2 * GAP);
         winX = (vWidth - winW) / 2;
         winY = (vHeight - winH) / 2;
 
@@ -395,6 +412,9 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         activeRowZones.clear();
         activeEnchantZones.clear();
         activeSpellZones.clear();
+        activeApothAffixZones.clear();
+        activeApothGemZones.clear();
+        apothRarityBtnRect = null;
     }
 
     private Set<String> getCatalogCategories(Item item) {
@@ -646,7 +666,12 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         closeInlineBox(false);
 
         RuleEngine engine = RuleEngine.getInstance();
-        Map<String, List<RuleEngine.ModifierState>> baseline = engine.getBaselineModifiers(selectedStack, activeSlot);
+        // Vanilla instance rows author the persistent layer. The inspector shows the
+        // effective result, including Forge contributions such as affixes and gems.
+        boolean editsStaticModifiers = instanceMode && activeSlot.isVanilla();
+        Map<String, List<RuleEngine.ModifierState>> baseline = editsStaticModifiers
+                ? engine.getStaticVanillaModifiers(selectedStack, activeSlot.toEquipmentSlot())
+                : engine.getBaselineModifiers(selectedStack, activeSlot);
         ItemGlobalRule existingGlobal = engine.getRuleSet().itemRules.get(selectedItemId);
 
         Map<String, AttributeRuleEntry> savedByAttr = new LinkedHashMap<>();
@@ -661,7 +686,9 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
             }
         }
 
-        RuleEngine.EvaluationResult currentEval = engine.inspectWithTrace(selectedStack, activeSlot);
+        RuleEngine.EvaluationResult currentEval = editsStaticModifiers
+                ? new RuleEngine.EvaluationResult(baseline, Set.of(), Map.of())
+                : engine.inspectWithTrace(selectedStack, activeSlot);
         Set<String> allAttrIds = new LinkedHashSet<>();
         allAttrIds.addAll(baseline.keySet());
         allAttrIds.addAll(currentEval.finalModifiers.keySet());
@@ -681,7 +708,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
             row.baselineDisplayValue = baseDisplay;
             row.operation = baseOp;
             row.traces = currentEval.traces.getOrDefault(attrId, List.of());
-            row.governingBatchId = findGoverningBatchRuleId(selectedStack, attrId);
+            row.governingBatchId = editsStaticModifiers ? null : findGoverningBatchRuleId(selectedStack, attrId);
 
             AttributeRuleEntry saved = savedByAttr.get(attrId);
             if (saved != null) {
@@ -790,10 +817,39 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
             spellsCollapsed = true;
         }
 
+        if (ApotheosisBridge.isLoaded() && ApotheosisBridge.supportsStack(selectedStack)) {
+            ItemStack apothProbe = instanceMode ? selectedStack.copy() : new ItemStack(selectedStack.getItem());
+            EquipmentState apothState = ApotheosisBridge.readState(apothProbe);
+            NbtPropertyRule savedSock = !instanceMode ? savedNbtMap.get(ApotheosisCompatAdapter.ADAPTER_ID + ":" + ApotheosisCompatAdapter.PROP_SOCKETS) : null;
+            apothDraft = EditableApothDraft.fromState(apothState, savedSock);
+            apothCollapsed = !apothState.hasAnyData() && savedSock == null && !apothState.gemItem();
+        } else {
+            apothDraft = null;
+            apothCollapsed = true;
+        }
+
+        // Auto-focus Apotheosis section when editing a standalone Apotheosis Gem; otherwise clamp unavailable sections
+        if (apothDraft != null && apothDraft.gemItem) {
+            activeSection = EditorSection.APOTHEOSIS;
+        } else {
+            ensureActiveSectionValid();
+        }
+
         loadedRows = snapshotRows();
         loadedSpellSig = spellDraft != null ? spellDraft.signature() : "";
+        loadedApothSig = apothDraft != null ? apothDraft.signature(instanceMode) : "";
         baselineDraftSnapshot = captureDraftSnapshot();
         updateDraft();
+    }
+
+    private void ensureActiveSectionValid() {
+        if (activeSection == EditorSection.APOTHEOSIS && apothDraft == null) {
+            activeSection = EditorSection.ALL;
+        } else if (activeSection == EditorSection.SPELLS && spellDraft == null) {
+            activeSection = EditorSection.ALL;
+        } else if (activeSection == EditorSection.NBT && nbtRows.isEmpty()) {
+            activeSection = EditorSection.ALL;
+        }
     }
 
     @Nullable
@@ -820,7 +876,8 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         List<EditableNbtRow> nCopy = new ArrayList<>(nbtRows.size());
         for (EditableNbtRow r : nbtRows) nCopy.add(r.copy());
         return new DraftSnapshot(aCopy, nCopy, spellDraft != null ? spellDraft.copy() : null,
-                enchantDraft != null ? enchantDraft.copy() : null);
+                enchantDraft != null ? enchantDraft.copy() : null,
+                apothDraft != null ? apothDraft.copy() : null);
     }
 
     private void restoreDraftSnapshot(DraftSnapshot snap) {
@@ -832,6 +889,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         for (EditableNbtRow r : snap.nbts()) nbtRows.add(r.copy());
         spellDraft = snap.spells() != null ? snap.spells().copy() : null;
         enchantDraft = snap.enchants() != null ? snap.enchants().copy() : null;
+        apothDraft = snap.apoth() != null ? snap.apoth().copy() : null;
         updateDraft();
     }
 
@@ -882,57 +940,115 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         int spellDiff = (spellDraft != null && !Objects.equals(loadedSpellSig, spellDraft.signature())) ? 1 : 0;
         int enchantDiff = (instanceMode && enchantDraft != null)
                 ? EnchantmentRuleData.countDiffs(origEnchants, enchantDraft.entries) : 0;
+        int apothDiff = apothDraft != null ? apothDraft.countDiffs(instanceMode, loadedApothSig) : 0;
         draftChanges = (int) keys.stream().filter(key -> !Objects.equals(loadedRows.get(key), current.get(key))).count()
-                + spellDiff + enchantDiff;
+                + spellDiff + enchantDiff + apothDiff;
+        // Check once per draft change; probing this in render serialized gem profiles every frame.
+        hasPresetEntries = !collectCandidateAttrEntries().isEmpty() || !collectCandidateNbtRules().isEmpty();
         analysis.invalidate();
+        refreshApothSocketCapacity();
         rebuildEditorLines();
     }
 
     /**
-     * Smart flat-vs-grouped layout: avoids wasting vertical space wrapping 1–4 attributes in
-     * multiple single-item category accordions; automatically groups once >= 5 rows span >= 2 categories.
+     * Smart flat-vs-grouped layout respecting the active EditorSection filter:
+     * - ALL shows all applicable modules in a clean vertical sequence with collapsible headers.
+     * - Clicking any section pill (属性 / 附魔 / 神化 / 法术 / 耐久) focuses solely on that module,
+     *   auto-expanded at top with zero hunting or scroll fatigue.
      */
     private void rebuildEditorLines() {
         editorLines.clear();
-        Set<AttributeCategory> usedCategories = EnumSet.noneOf(AttributeCategory.class);
-        for (EditableAttrRow row : attrRows) {
-            usedCategories.add(row.semantic.category());
-        }
-        boolean useGroupHeaders = attrRows.size() >= 5 && usedCategories.size() >= 2;
-        if (!useGroupHeaders) {
-            for (int i = 0; i < attrRows.size(); i++) {
-                editorLines.add(new EditorLine(LineType.ATTR_ROW, null, i, 0));
+        ensureActiveSectionValid();
+        boolean showAll = activeSection == EditorSection.ALL;
+
+        if (showAll || activeSection == EditorSection.ATTRS) {
+            Set<AttributeCategory> usedCategories = EnumSet.noneOf(AttributeCategory.class);
+            for (EditableAttrRow row : attrRows) {
+                usedCategories.add(row.semantic.category());
             }
-        } else {
-            for (AttributeCategory group : AttributeCategory.values()) {
-                int start = editorLines.size();
+            boolean useGroupHeaders = attrRows.size() >= 5 && usedCategories.size() >= 2;
+            if (!useGroupHeaders) {
                 for (int i = 0; i < attrRows.size(); i++) {
-                    if (attrRows.get(i).semantic.category() == group) {
-                        editorLines.add(new EditorLine(LineType.ATTR_ROW, null, i, 0));
-                    }
+                    editorLines.add(new EditorLine(LineType.ATTR_ROW, null, i, 0));
                 }
-                int count = editorLines.size() - start;
-                if (count == 0) continue;
-                if (collapsedGroups.contains(group)) editorLines.subList(start, editorLines.size()).clear();
-                editorLines.add(start, new EditorLine(LineType.ATTR_GROUP, group, -1, count));
+            } else {
+                for (AttributeCategory group : AttributeCategory.values()) {
+                    int start = editorLines.size();
+                    for (int i = 0; i < attrRows.size(); i++) {
+                        if (attrRows.get(i).semantic.category() == group) {
+                            editorLines.add(new EditorLine(LineType.ATTR_ROW, null, i, 0));
+                        }
+                    }
+                    int count = editorLines.size() - start;
+                    if (count == 0) continue;
+                    if (showAll && collapsedGroups.contains(group)) editorLines.subList(start, editorLines.size()).clear();
+                    editorLines.add(start, new EditorLine(LineType.ATTR_GROUP, group, -1, count));
+                }
             }
         }
 
-        if (instanceMode && enchantDraft != null) {
-            editorLines.add(new EditorLine(LineType.ENCHANT_HEADER, null, -1, enchantDraft.entries.size()));
-            if (!enchantsCollapsed) {
-                if (enchantDraft.entries.isEmpty()) {
-                    editorLines.add(new EditorLine(LineType.ENCHANT_EMPTY, null, -1, 0));
+        if (showAll || activeSection == EditorSection.ENCHANTS) {
+            if (instanceMode && enchantDraft != null) {
+                if (showAll) {
+                    editorLines.add(new EditorLine(LineType.ENCHANT_HEADER, null, -1, enchantDraft.entries.size()));
+                }
+                if (!showAll || !enchantsCollapsed) {
+                    if (enchantDraft.entries.isEmpty()) {
+                        editorLines.add(new EditorLine(LineType.ENCHANT_EMPTY, null, -1, 0));
+                    } else {
+                        for (int i = 0; i < enchantDraft.entries.size(); i++) {
+                            editorLines.add(new EditorLine(LineType.ENCHANT_ROW, null, i, 0));
+                        }
+                    }
+                }
+            } else if (activeSection == EditorSection.ENCHANTS) {
+                editorLines.add(new EditorLine(LineType.ENCHANT_INSTANCE_HINT, null, -1, 0));
+            }
+        }
+
+        if ((showAll || activeSection == EditorSection.APOTHEOSIS) && apothDraft != null) {
+            if (showAll) {
+                editorLines.add(new EditorLine(LineType.APOTH_HEADER, null, -1, apothDraft.profile.affixes.size()));
+            }
+            if (!showAll || !apothCollapsed) {
+                if (apothDraft.gemItem) {
+                    if (instanceMode) {
+                        editorLines.add(new EditorLine(LineType.APOTH_GEM_ITEM_PANEL, null, -1, 0));
+                    } else {
+                        editorLines.add(new EditorLine(LineType.APOTH_INSTANCE_HINT, null, -1, 0));
+                    }
                 } else {
-                    for (int i = 0; i < enchantDraft.entries.size(); i++) {
-                        editorLines.add(new EditorLine(LineType.ENCHANT_ROW, null, i, 0));
+                    editorLines.add(new EditorLine(LineType.APOTH_SOCKET_BAR, null, -1, apothDraft.sockets));
+                    if (instanceMode) {
+                        editorLines.add(new EditorLine(LineType.APOTH_RARITY_BAR, null, -1, 0));
+                        editorLines.add(new EditorLine(LineType.APOTH_AFFIX_SUBHEADER, null, -1, apothDraft.profile.affixes.size()));
+                        if (apothDraft.profile.affixes.isEmpty()) {
+                            editorLines.add(new EditorLine(LineType.APOTH_AFFIX_EMPTY, null, -1, 0));
+                        } else {
+                            for (int i = 0; i < apothDraft.profile.affixes.size(); i++) {
+                                editorLines.add(new EditorLine(LineType.APOTH_AFFIX_ROW, null, i, 0));
+                            }
+                        }
+                        editorLines.add(new EditorLine(LineType.APOTH_GEM_SUBHEADER, null, -1, apothDraft.profile.gems.size()));
+                        if (apothDraft.profile.gems.isEmpty()) {
+                            editorLines.add(new EditorLine(LineType.APOTH_GEM_EMPTY, null, -1, 0));
+                        } else {
+                            for (int i = 0; i < apothDraft.profile.gems.size(); i++) {
+                                editorLines.add(new EditorLine(LineType.APOTH_GEM_ROW, null, i, 0));
+                            }
+                        }
+                    } else {
+                        editorLines.add(new EditorLine(LineType.APOTH_INSTANCE_HINT, null, -1, 0));
                     }
                 }
             }
         }
-        if (spellDraft != null) {
-            editorLines.add(new EditorLine(LineType.SPELL_HEADER, null, -1, spellDraft.spells.size()));
-            if (!spellsCollapsed) {
+
+        if ((showAll || activeSection == EditorSection.SPELLS) && spellDraft != null) {
+            if (showAll) {
+                editorLines.add(new EditorLine(LineType.SPELL_HEADER, null, -1, spellDraft.spells.size()));
+            }
+            if (!showAll || !spellsCollapsed) {
                 editorLines.add(new EditorLine(LineType.SPELL_CONTROLS, null, -1, 0));
                 if (spellDraft.spells.isEmpty()) {
                     editorLines.add(new EditorLine(LineType.SPELL_EMPTY, null, -1, 0));
@@ -943,9 +1059,11 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                 }
             }
         }
-        if (!nbtRows.isEmpty()) {
-            editorLines.add(new EditorLine(LineType.NBT_GROUP, null, -1, nbtRows.size()));
-            if (!nbtCollapsed) {
+        if ((showAll || activeSection == EditorSection.NBT) && !nbtRows.isEmpty()) {
+            if (showAll) {
+                editorLines.add(new EditorLine(LineType.NBT_GROUP, null, -1, nbtRows.size()));
+            }
+            if (!showAll || !nbtCollapsed) {
                 for (int i = 0; i < nbtRows.size(); i++) {
                     editorLines.add(new EditorLine(LineType.NBT_ROW, null, i, 0));
                 }
@@ -1009,6 +1127,16 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                 list.add(spellDraft.toRule(IronsSpellbooksBridge.isInnateSpellItem(selectedStack.getItem())));
             }
         }
+        if (apothDraft != null) {
+            // Order matters: apply PROP_PROFILE (gems/affixes/rarity) BEFORE PROP_SOCKETS so
+            // removing gems and shrinking sockets in the same commit never triggers the gem guard.
+            if (instanceMode && apothDraft.hasProfileDiff()) {
+                list.add(apothDraft.toProfileRule());
+            }
+            if (!apothDraft.gemItem && apothDraft.shouldEmitSocketsRule(instanceMode)) {
+                list.add(apothDraft.toSocketsRule(instanceMode));
+            }
+        }
         return list;
     }
 
@@ -1042,6 +1170,9 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         boolean spellDraftChanged = spellDraft != null && !Objects.equals(loadedSpellSig, spellDraft.signature());
         if (spellDraft != null && (spellDraft.modified || spellDraftChanged)) {
             next.nbtProperties.removeIf(rule -> IronsSpellbooksCompatAdapter.ADAPTER_ID.equals(rule.adapterId));
+        }
+        if (apothDraft != null && !apothDraft.gemItem) {
+            next.nbtProperties.removeIf(ApotheosisCompatAdapter::isSocketsRule);
         }
         next.nbtProperties.addAll(nbtRules);
         VaeNetwork.sendToServer(new SaveGlobalRuleC2SPacket(selectedItemId, next.isEmpty() ? null : next));
@@ -1167,6 +1298,34 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                 }
                 if (ironsAdapter.applyRule(spellProbe, rule)) {
                     spellPresetApplied = true;
+                }
+                continue;
+            }
+            if (ApotheosisCompatAdapter.ADAPTER_ID.equals(rule.adapterId) && apothDraft != null) {
+                if (ApotheosisCompatAdapter.PROP_SOCKETS.equals(rule.propertyKey) && !apothDraft.gemItem) {
+
+                    int desiredBase = ApotheosisCompatAdapter.evaluateSocketRule(apothDraft.sockets, rule);
+                    if (desiredBase < 0) continue;
+                    int candidateBase = instanceMode
+                            ? findApothBaseWithCapacity(apothDraft.profile, desiredBase) : desiredBase;
+                    if (candidateBase < 0) continue;
+                    apothDraft.sockets = candidateBase;
+                    apothDraft.socketsModified = true;
+                    apothDraft.savedSocketRule = null;
+                    apothCollapsed = false;
+                } else if (ApotheosisCompatAdapter.PROP_PROFILE.equals(rule.propertyKey) && instanceMode) {
+                    ApotheosisRuleData parsed = ApotheosisRuleData.fromJson(rule.stringValue);
+                    if (parsed != null && parsed.gemItemMode == apothDraft.gemItem) {
+                        ApotheosisRuleData portable = ApotheosisBridge.forPortablePreset(parsed);
+                        if (!apothDraft.gemItem) {
+                            int base = findApothBaseWithCapacity(portable, apothDraft.sockets);
+                            if (base < 0) continue;
+                            apothDraft.socketsModified |= base != apothDraft.sockets;
+                            apothDraft.sockets = base;
+                        }
+                        apothDraft.profile = portable;
+                        apothCollapsed = false;
+                    }
                 }
                 continue;
             }
@@ -1735,14 +1894,8 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
 
         VaeDrawHelper.drawGrooveH(gg, x, heroY + 38, w);
 
-        // Band 2: Calm 3-control Action Strip — Primary Brass CTA left, Secondary Templates & Scale right
+        // Band 2: Context-aware Action Strip — adapts primary CTA to active section, keeping right-side Templates & Scale steady
         int barY = heroY + 43;
-        int addW = 76;
-        action(gg, headerButtons, "add_attr", x, barY, addW, 19, "添加属性", VaeIcon.ADD,
-                awaitingSave == null ? VaeDrawHelper.ButtonTone.BRASS : VaeDrawHelper.ButtonTone.STONE,
-                awaitingSave == null ? VaeTheme.TEXT_DARK : VaeTheme.TEXT_DISABLED, awaitingSave == null,
-                mx, my, tip, "添加新属性（支持拼音/黑话搜索与键盘连续添加）");
-
         int scaleW = 66;
         int scaleX = x + w - scaleW;
         scaleBtnRect = new ButtonRect("scale_menu", scaleX, barY, scaleW, 19);
@@ -1765,23 +1918,193 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                 presetHov && awaitingSave == null, awaitingSave == null);
         if (presetHov) tip.add("套用内置或自建配装模板");
 
-        if (instanceMode && enchantDraft != null) {
-            int enchBtnX = x + addW + 4;
-            int freeW = presetX - enchBtnX - 4;
-            if (freeW >= 24) {
-                int enchBtnW = freeW >= 74 ? 72 : (freeW >= 50 ? 48 : 22);
-                String enchBtnLbl = enchBtnW >= 70 ? "添加附魔" : (enchBtnW >= 44 ? "附魔" : "");
-                boolean enchHov = VaeDrawHelper.hit(mx, my, enchBtnX, barY, enchBtnW, 19);
-                action(gg, headerButtons, "enchant:add", enchBtnX, barY, enchBtnW, 19, enchBtnLbl, VaeIcon.SPARKLE,
-                        awaitingSave == null && enchHov ? VaeDrawHelper.ButtonTone.PURPLE_SELECTED : VaeDrawHelper.ButtonTone.STONE,
-                        awaitingSave == null ? (enchHov ? VaeTheme.TEXT_PRIMARY : VaeTheme.ACCENT_PURPLE) : VaeTheme.TEXT_DISABLED,
-                        awaitingSave == null, mx, my, tip, "为此件物品添加附魔（支持原版与所有模组附魔、自定义等级）");
+        int leftActionLimit = presetX - 4;
+        boolean canEditNow = awaitingSave == null;
+        if (activeSection == EditorSection.ENCHANTS) {
+            if (instanceMode && enchantDraft != null) {
+                int bw = Math.min(92, Math.max(64, leftActionLimit - x));
+                action(gg, headerButtons, "enchant:add", x, barY, bw, 19, "添加附魔", VaeIcon.SPARKLE,
+                        canEditNow ? VaeDrawHelper.ButtonTone.PURPLE_SELECTED : VaeDrawHelper.ButtonTone.STONE,
+                        canEditNow ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_DISABLED, canEditNow,
+                        mx, my, tip, "为此件物品添加附魔（支持原版与所有模组附魔、自定义等级）");
+            } else if (canInstance) {
+                int bw = Math.min(116, Math.max(76, leftActionLimit - x));
+                action(gg, headerButtons, "scope_inst", x, barY, bw, 19, "切至单件编辑", VaeIcon.CUBE,
+                        canEditNow ? VaeDrawHelper.ButtonTone.PURPLE_SELECTED : VaeDrawHelper.ButtonTone.STONE,
+                        canEditNow ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_DISABLED, canEditNow,
+                        mx, my, tip, "切换到「仅此一件」模式以编辑附魔");
+            } else {
+                int bw = Math.min(76, Math.max(54, leftActionLimit - x));
+                action(gg, headerButtons, "add_attr", x, barY, bw, 19, "添加属性", VaeIcon.ADD,
+                        canEditNow ? VaeDrawHelper.ButtonTone.BRASS : VaeDrawHelper.ButtonTone.STONE,
+                        canEditNow ? VaeTheme.TEXT_DARK : VaeTheme.TEXT_DISABLED, canEditNow,
+                        mx, my, tip, "添加新属性");
+            }
+        } else if (activeSection == EditorSection.APOTHEOSIS && apothDraft != null) {
+            if (apothDraft.gemItem) {
+                if (instanceMode) {
+                    int bw = Math.min(104, Math.max(72, leftActionLimit - x));
+                    action(gg, headerButtons, "apoth:gem_item_pick", x, barY, bw, 19, "更换宝石种类", VaeIcon.GEM,
+                            canEditNow ? VaeDrawHelper.ButtonTone.BRASS : VaeDrawHelper.ButtonTone.STONE,
+                            canEditNow ? VaeTheme.TEXT_DARK : VaeTheme.TEXT_DISABLED, canEditNow,
+                            mx, my, tip, "从已注册的神化宝石中选择新的宝石种类");
+                } else if (canInstance) {
+                    int bw = Math.min(116, Math.max(76, leftActionLimit - x));
+                    action(gg, headerButtons, "scope_inst", x, barY, bw, 19, "切至单件定制", VaeIcon.CUBE,
+                            canEditNow ? VaeDrawHelper.ButtonTone.PURPLE_SELECTED : VaeDrawHelper.ButtonTone.STONE,
+                            canEditNow ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_DISABLED, canEditNow,
+                            mx, my, tip, "切换到「仅此一件」模式即可定制宝石种类与纯度");
+                }
+            } else if (instanceMode) {
+                int addAffixW = Math.min(78, Math.max(58, leftActionLimit - x));
+                action(gg, headerButtons, "apoth:add_affix", x, barY, addAffixW, 19, "添加词条", VaeIcon.ADD,
+                        canEditNow ? VaeDrawHelper.ButtonTone.BRASS : VaeDrawHelper.ButtonTone.STONE,
+                        canEditNow ? VaeTheme.TEXT_DARK : VaeTheme.TEXT_DISABLED, canEditNow,
+                        mx, my, tip, "为装备添加神化词条（支持效果搜索与满 Roll）");
+                int gemBtnX = x + addAffixW + 4;
+                int freeW = leftActionLimit - gemBtnX;
+                if (freeW >= 24) {
+                    int gemBtnW = freeW >= 78 ? 76 : (freeW >= 52 ? 50 : 22);
+                    String gemLbl = gemBtnW >= 72 ? "镶嵌宝石" : (gemBtnW >= 46 ? "宝石" : "");
+                    action(gg, headerButtons, "apoth:add_gem", gemBtnX, barY, gemBtnW, 19, gemLbl, VaeIcon.GEM,
+                            VaeDrawHelper.ButtonTone.STONE,
+                            canEditNow ? VaeTheme.ACCENT_COPPER : VaeTheme.TEXT_DISABLED, canEditNow,
+                            mx, my, tip, "为装备镶嵌神化宝石（空孔不足时自动扩孔）");
+                }
+            } else {
+                int sockBtnW = Math.min(88, Math.max(60, leftActionLimit - x));
+                boolean canAddSock = canEditNow && apothDraft.sockets < ApotheosisRuleData.MAX_SOCKETS;
+                action(gg, headerButtons, "apoth:sock_plus", x, barY, sockBtnW, 19, "+1 宝石孔", VaeIcon.GEM,
+                        canAddSock ? VaeDrawHelper.ButtonTone.BRASS : VaeDrawHelper.ButtonTone.STONE,
+                        canAddSock ? VaeTheme.TEXT_DARK : VaeTheme.TEXT_DISABLED, canAddSock,
+                        mx, my, tip, "为所有同类装备增加 1 个神化宝石插槽");
+                int swX = x + sockBtnW + 4;
+                int freeW = leftActionLimit - swX;
+                if (canInstance && freeW >= 54) {
+                    int swW = Math.min(92, freeW);
+                    action(gg, headerButtons, "scope_inst", swX, barY, swW, 19,
+                            swW >= 80 ? "单件改词条" : "切单件", VaeIcon.CUBE,
+                            VaeDrawHelper.ButtonTone.STONE,
+                            canEditNow ? VaeTheme.ACCENT_PURPLE : VaeTheme.TEXT_DISABLED, canEditNow,
+                            mx, my, tip, "切换到「仅此一件」模式可编辑稀有度、神化词条与镶嵌宝石");
+                }
+            }
+        } else if (activeSection == EditorSection.SPELLS && spellDraft != null) {
+            int bw = Math.min(84, Math.max(60, leftActionLimit - x));
+            action(gg, headerButtons, "spell:add", x, barY, bw, 19, "绑定法术", VaeIcon.ADD,
+                    canEditNow ? VaeDrawHelper.ButtonTone.PURPLE_SELECTED : VaeDrawHelper.ButtonTone.STONE,
+                    canEditNow ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_DISABLED, canEditNow,
+                    mx, my, tip, "从铁魔法法术库选择要绑定的法术");
+        } else {
+            int addW = 76;
+            action(gg, headerButtons, "add_attr", x, barY, addW, 19, "添加属性", VaeIcon.ADD,
+                    canEditNow ? VaeDrawHelper.ButtonTone.BRASS : VaeDrawHelper.ButtonTone.STONE,
+                    canEditNow ? VaeTheme.TEXT_DARK : VaeTheme.TEXT_DISABLED, canEditNow,
+                    mx, my, tip, "添加新属性（支持拼音/黑话搜索与键盘连续添加）");
+            if (instanceMode && enchantDraft != null) {
+                int enchBtnX = x + addW + 4;
+                int freeW = leftActionLimit - enchBtnX;
+                if (freeW >= 24) {
+                    int enchBtnW = freeW >= 74 ? 72 : (freeW >= 50 ? 48 : 22);
+                    String enchBtnLbl = enchBtnW >= 70 ? "添加附魔" : (enchBtnW >= 44 ? "附魔" : "");
+                    boolean enchHov = VaeDrawHelper.hit(mx, my, enchBtnX, barY, enchBtnW, 19);
+                    action(gg, headerButtons, "enchant:add", enchBtnX, barY, enchBtnW, 19, enchBtnLbl, VaeIcon.SPARKLE,
+                            canEditNow && enchHov ? VaeDrawHelper.ButtonTone.PURPLE_SELECTED : VaeDrawHelper.ButtonTone.STONE,
+                            canEditNow ? (enchHov ? VaeTheme.TEXT_PRIMARY : VaeTheme.ACCENT_PURPLE) : VaeTheme.TEXT_DISABLED,
+                            canEditNow, mx, my, tip, "为此件物品添加附魔（支持原版与所有模组附魔、自定义等级）");
+                }
             }
         }
 
-        editorListTop = barY + 23;
+        // Band 3: Discoverable Module Jump Bar — every feature (属性 / 附魔 / 神化 / 法术 / 耐久) visible at a glance
+        int secY = barY + 23;
+        renderSectionNavBar(gg, x, secY, w, mx, my, tip);
+
+        editorListTop = secY + 22;
         editorListBottom = bodyY + bodyH - 2;
         renderEditorRows(gg, x, w, mx, my, partialTick, tip);
+    }
+
+    private void renderSectionNavBar(GuiGraphics gg, int x, int y, int w, int mx, int my, List<String> tip) {
+        record SecItem(EditorSection sec, String label, String shortLabel, @Nullable VaeIcon icon, boolean modified, String help) {}
+        List<SecItem> items = new ArrayList<>();
+        boolean attrMod = attrRows.stream().anyMatch(r -> r.modifiedByUser || r.removed);
+        boolean enchMod = instanceMode && enchantDraft != null && EnchantmentRuleData.countDiffs(origEnchants, enchantDraft.entries) > 0;
+        boolean apothMod = apothDraft != null && apothDraft.countDiffs(instanceMode, loadedApothSig) > 0;
+        boolean spellMod = spellDraft != null && !Objects.equals(loadedSpellSig, spellDraft.signature());
+        boolean nbtMod = nbtRows.stream().anyMatch(r -> r.modified);
+
+        items.add(new SecItem(EditorSection.ALL, "全部", "全部", null, false, "查看此装备的全部可编辑模块"));
+        items.add(new SecItem(EditorSection.ATTRS,
+                attrRows.isEmpty() ? "属性" : ("属性 " + attrRows.size()), "属性",
+                null, attrMod, "只看装备属性与数值校准"));
+        String enchLbl = (instanceMode && enchantDraft != null && !enchantDraft.entries.isEmpty())
+                ? ("附魔 " + enchantDraft.entries.size()) : "附魔";
+        items.add(new SecItem(EditorSection.ENCHANTS, enchLbl, "附魔",
+                null, enchMod, instanceMode ? "编辑单件附魔（支持原版与模组附魔）" : "查看附魔编辑入口（需「仅此一件」模式）"));
+        if (apothDraft != null) {
+            String apothLbl;
+            if (apothDraft.gemItem) {
+                apothLbl = "神化";
+            } else if (apothDraft.sockets > 0) {
+                apothLbl = "神化 " + apothDraft.sockets + "孔";
+            } else if (instanceMode && !apothDraft.profile.affixes.isEmpty()) {
+                apothLbl = "神化 " + apothDraft.profile.affixes.size() + "词";
+            } else {
+                apothLbl = "神化";
+            }
+            items.add(new SecItem(EditorSection.APOTHEOSIS, apothLbl, "神化",
+                    VaeIcon.GEM, apothMod,
+                    apothDraft.gemItem ? "定制神化宝石种类与纯度" : "调整神化宝石插槽、稀有度、词条与镶嵌宝石"));
+        }
+        if (spellDraft != null) {
+            String spLbl = !spellDraft.spells.isEmpty() ? ("法术 " + spellDraft.spells.size()) : "法术";
+            items.add(new SecItem(EditorSection.SPELLS, spLbl, "法术",
+                    null, spellMod, "铁魔法 · 绑定法术与槽位设置"));
+        }
+        if (!nbtRows.isEmpty()) {
+            boolean hasModSpecial = nbtRows.stream().anyMatch(r -> !"vanilla_nbt".equals(r.def.adapterId()));
+            String nbtLbl = hasModSpecial ? "特色" : "耐久";
+            items.add(new SecItem(EditorSection.NBT, nbtLbl, nbtLbl,
+                    null, nbtMod, "最大耐久、无法破坏与模组专属数值"));
+        }
+
+        int barH = 18;
+        VaeDrawHelper.drawSegmentedWell(gg, x, y, w, barH);
+        int innerW = w - 4;
+        boolean compact = innerW < items.size() * 54;
+        int totalPref = 0;
+        int[] weights = new int[items.size()];
+        for (int i = 0; i < items.size(); i++) {
+            SecItem it = items.get(i);
+            String txt = compact ? it.shortLabel() : it.label();
+            int iconW = (!compact && it.icon() != null) ? 10 : 0;
+            weights[i] = Math.max(24, VaeDrawHelper.textWidth(txt) + iconW + (it.modified() ? 12 : 8));
+            totalPref += weights[i];
+        }
+
+        int cx = x + 2;
+        for (int i = 0; i < items.size(); i++) {
+            SecItem it = items.get(i);
+            int sw = (i == items.size() - 1)
+                    ? (x + w - 2 - cx)
+                    : Math.max(22, weights[i] * innerW / Math.max(1, totalPref));
+            ButtonRect seg = new ButtonRect("section:" + it.sec().name(), cx, y + 2, sw, 14);
+            headerButtons.add(seg);
+            boolean active = activeSection == it.sec();
+            boolean hov = seg.hit(mx, my);
+            VaeDrawHelper.ButtonTone tone = it.sec() == EditorSection.ENCHANTS || it.sec() == EditorSection.SPELLS
+                    ? VaeDrawHelper.ButtonTone.PURPLE_SELECTED
+                    : VaeDrawHelper.ButtonTone.SELECTED;
+            String txt = compact ? it.shortLabel() : it.label();
+            VaeDrawHelper.drawSegmentItem(gg, seg.x(), seg.y(), seg.w(), seg.h(),
+                    (!compact && sw >= 42) ? it.icon() : null, txt, active, tone, hov, true);
+            if (it.modified() && sw >= 26) {
+                VaeDrawHelper.drawStatusDot(gg, seg.x() + seg.w() - 6, seg.y() + 3, 3, VaeTheme.ACCENT_GOLD, false);
+            }
+            if (hov) tip.add(it.help());
+            cx += sw;
+        }
     }
 
     private void renderEditorRows(GuiGraphics gg, int x, int w, int mx, int my, float partialTick, List<String> tip) {
@@ -1844,7 +2167,24 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                 case NBT_ROW -> renderNbtRow(gg, nbtRows.get(line.index()), line.index(), innerX, rowY, rowW, i, mx, localMy, tip);
                 case ENCHANT_HEADER -> renderEnchantHeader(gg, innerX, rowY, rowW, clippedY, mx, localMy, tip);
                 case ENCHANT_EMPTY -> renderEnchantEmpty(gg, innerX, rowY, rowW, clippedY, mx, localMy, tip);
+                case ENCHANT_INSTANCE_HINT -> renderInstanceOnlyGuideCard(gg, innerX, rowY, rowW, clippedY, mx, localMy, tip,
+                        "附魔编辑仅作用于单个物品（防止批量覆写背包中各件不同附魔的装备）", "仅此一件");
                 case ENCHANT_ROW -> renderEnchantRow(gg, enchantDraft.entries.get(line.index()), line.index(), innerX, rowY, rowW, clippedY, mx, localMy, tip);
+                case APOTH_HEADER -> renderApothHeader(gg, innerX, rowY, rowW, clippedY, mx, localMy, tip);
+                case APOTH_GEM_ITEM_PANEL -> renderApothGemItemPanel(gg, innerX, rowY, rowW, clippedY, mx, localMy, tip);
+                case APOTH_SOCKET_BAR -> renderApothSocketBar(gg, innerX, rowY, rowW, clippedY, mx, localMy, tip);
+                case APOTH_INSTANCE_HINT -> renderInstanceOnlyGuideCard(gg, innerX, rowY, rowW, clippedY, mx, localMy, tip,
+                        apothDraft != null && apothDraft.gemItem
+                                ? "定制宝石种类与纯度仅限「仅此一件」模式"
+                                : "稀有度、神化词条与镶嵌宝石仅限「仅此一件」模式（防覆盖随机掉落与重铸）",
+                        "切至单件");
+                case APOTH_RARITY_BAR -> renderApothRarityBar(gg, innerX, rowY, rowW, clippedY, mx, localMy, tip);
+                case APOTH_AFFIX_SUBHEADER -> renderApothAffixSubheader(gg, innerX, rowY, rowW, clippedY, mx, localMy, tip);
+                case APOTH_AFFIX_EMPTY -> renderApothAffixEmpty(gg, innerX, rowY, rowW, clippedY, mx, localMy, tip);
+                case APOTH_AFFIX_ROW -> renderApothAffixRow(gg, apothDraft.profile.affixes.get(line.index()), line.index(), innerX, rowY, rowW, clippedY, mx, localMy, tip);
+                case APOTH_GEM_SUBHEADER -> renderApothGemSubheader(gg, innerX, rowY, rowW, clippedY, mx, localMy, tip);
+                case APOTH_GEM_EMPTY -> renderApothGemEmpty(gg, innerX, rowY, rowW, clippedY, mx, localMy, tip);
+                case APOTH_GEM_ROW -> renderApothGemRow(gg, apothDraft.profile.gems.get(line.index()), line.index(), innerX, rowY, rowW, clippedY, mx, localMy, tip);
                 case SPELL_HEADER -> renderSpellHeader(gg, innerX, rowY, rowW, clippedY, mx, localMy, tip);
                 case SPELL_CONTROLS -> renderSpellControls(gg, innerX, rowY, rowW, clippedY, mx, localMy, tip);
                 case SPELL_ROW -> renderSpellRow(gg, spellDraft.spells.get(line.index()), line.index(), innerX, rowY, rowW, clippedY, mx, localMy, tip);
@@ -1971,6 +2311,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         if (VaeDrawHelper.hit(mx, my, x, y, w, ROW_CONTROLS_Y) && tip.isEmpty()) {
             tip.add(name);
             if (advancedMode) tip.add(row.attributeId);
+            if (instanceMode && activeSlot.isVanilla()) tip.add("此处编辑装备自身属性；宝石和词缀加成另计，可在右侧查看。");
             if (row.isBaseline) tip.add("原版默认值: " + formatValueForSemantic(row.semantic, row.baselineDisplayValue, row.operation, false));
             if (!row.semantic.shortDesc().isBlank()) tip.add(row.semantic.shortDesc());
             if (!row.traces.isEmpty()) tip.addAll(row.traces);
@@ -2540,6 +2881,574 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         }
     }
 
+    // ==================== Apotheosis & Section Guide Renderers ====================
+
+    private void renderInstanceOnlyGuideCard(GuiGraphics gg, int x, int y, int w, int clippedY,
+                                             int mx, int my, List<String> tip, String desc, String switchLabel) {
+        int h = 34;
+        gg.fill(x, y, x + w, y + h - 1, VaeTheme.BG_ROW_ALT);
+        VaeDrawHelper.drawRowSeparator(gg, x, y + h - 1, w);
+        if (y + 18 > clippedY) return;
+
+        boolean canSwitch = hasBoundLiveStack() && awaitingSave == null;
+        int btnW = canSwitch ? Math.min(82, Math.max(58, VaeDrawHelper.textWidth(switchLabel) + 22)) : 0;
+        int btnX = x + w - btnW - 6;
+        int textRight = canSwitch ? (btnX - 8) : (x + w - 8);
+
+        VaeIcon.CUBE.drawCentered(gg, x + 11f, y + h * 0.5f, 10f, VaeTheme.ACCENT_PURPLE);
+        int textX = x + 21;
+        int maxW = Math.max(30, textRight - textX);
+        if (canSwitch) {
+            VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(desc, maxW), textX, y + 6, VaeTheme.TEXT_SECONDARY);
+            VaeDrawHelper.drawText(gg, VaeDrawHelper.trim("点击右侧按钮切换后即可直接修改此件装备", maxW),
+                    textX, y + 18, VaeTheme.TEXT_MUTED);
+            action(gg, headerButtons, "scope_inst", btnX, y + 8, btnW, 18, switchLabel, VaeIcon.CUBE,
+                    VaeDrawHelper.ButtonTone.PURPLE_SELECTED, VaeTheme.TEXT_PRIMARY, true, mx, my, tip,
+                    "切换到「仅此一件」模式（不影响世界里其他同类物品）");
+        } else {
+            VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(desc, maxW), textX, y + 6, VaeTheme.TEXT_SECONDARY);
+            VaeDrawHelper.drawText(gg, VaeDrawHelper.trim("请从左侧「我的装备」选择背包物品，或在背包悬停按 Alt+E 打开", maxW),
+                    textX, y + 18, VaeTheme.TEXT_MUTED);
+        }
+    }
+
+    private void renderApothHeader(GuiGraphics gg, int x, int y, int w, int clippedY, int mx, int my, List<String> tip) {
+        if (apothDraft == null) return;
+        int rowHeight = 23;
+        int diffs = apothDraft.countDiffs(instanceMode, loadedApothSig);
+        boolean modified = diffs > 0;
+
+        int addBtnW = (!apothDraft.gemItem && instanceMode) ? 22 : 0;
+        int addBtnX = x + w - addBtnW - 4;
+        int revertW = modified ? 18 : 0;
+        int revertX = modified ? ((addBtnW > 0 ? addBtnX : x + w - 4) - revertW - (addBtnW > 0 ? 3 : 0)) : addBtnX;
+        int rightLimit = (modified ? revertX : (addBtnW > 0 ? addBtnX : x + w - 4)) - 6;
+        int collapseW = Math.max(20, rightLimit - x);
+
+        boolean hovered = VaeDrawHelper.hit(mx, my, x, y, collapseW, rowHeight);
+        gg.fill(x, y, x + w, y + rowHeight, hovered ? VaeTheme.BG_ROW_HOVER : VaeTheme.BG_HEADER);
+        VaeDrawHelper.drawRowSeparator(gg, x, y + rowHeight, w);
+        (apothCollapsed ? VaeIcon.CHEVRON_RIGHT : VaeIcon.CHEVRON_DOWN).drawCentered(
+                gg, x + 10f, y + rowHeight * 0.5f, 8f, VaeTheme.ACCENT_COPPER);
+
+        String title = apothDraft.gemItem ? "神化 · 宝石定制" : "神化";
+        VaeDrawHelper.drawText(gg, title, x + 18, VaeDrawHelper.centeredTextY(y, rowHeight), VaeTheme.TEXT_PRIMARY);
+        int infoX = x + 18 + VaeDrawHelper.textWidth(title) + 6;
+
+        if (!apothDraft.profile.rarityId.isEmpty() && infoX + 26 <= rightLimit) {
+            String rName = ApotheosisBridge.getRarityDisplayName(apothDraft.profile.rarityId);
+            int rCol = ApotheosisBridge.getRarityColor(apothDraft.profile.rarityId);
+            infoX += VaeDrawHelper.drawInlineTag(gg, infoX, y + 6, rName, rCol) + 5;
+        }
+        if (!apothDraft.gemItem && infoX + 12 <= rightLimit) {
+            int maxPips = Math.min(6, Math.max(1, (rightLimit - infoX - 18) / 9));
+            int filled = instanceMode ? apothDraft.profile.gems.size() : 0;
+            int pipCol = !apothDraft.profile.rarityId.isEmpty()
+                    ? ApotheosisBridge.getRarityColor(apothDraft.profile.rarityId)
+                    : VaeTheme.ACCENT_COPPER;
+            infoX += VaeDrawHelper.drawGemSocketPips(gg, infoX, y + 7, filled, apothDraft.effectiveSockets, maxPips, pipCol) + 5;
+        }
+        if (!apothDraft.gemItem && instanceMode && !apothDraft.profile.affixes.isEmpty() && infoX + 28 <= rightLimit) {
+            String cnt = apothDraft.profile.affixes.size() + "词条";
+            VaeDrawHelper.drawText(gg, cnt, infoX, VaeDrawHelper.centeredTextY(y, rowHeight), VaeTheme.TEXT_MUTED);
+            infoX += VaeDrawHelper.textWidth(cnt) + 5;
+        }
+        if (modified && infoX + 6 <= rightLimit) {
+            VaeDrawHelper.drawStatusDot(gg, infoX, y + 10, 4, VaeTheme.ACCENT_GOLD, true);
+        }
+
+        if (hovered && tip.isEmpty()) {
+            String summary = apothDraft.gemItem
+                    ? "神化宝石定制（种类与纯度）"
+                    : ("神化 (" + apothDraft.sockets + " 孔 · "
+                    + ApotheosisBridge.getRarityDisplayName(apothDraft.profile.rarityId)
+                    + (instanceMode ? " · " + apothDraft.profile.affixes.size() + " 词条" : "") + ")");
+            tip.add(summary + (apothCollapsed ? " · 点击展开" : " · 点击折叠"));
+        }
+
+        int hitH = Math.min(rowHeight, clippedY - y);
+        if (hitH > 0) {
+            headerButtons.add(new ButtonRect("group:apoth", x, y, collapseW, hitH));
+        }
+        if (y + 20 <= clippedY) {
+            if (modified) {
+                action(gg, headerButtons, "apoth:revert_all", revertX, y + 3, revertW, 17, "", VaeIcon.RESET,
+                        VaeDrawHelper.ButtonTone.STONE, awaitingSave == null ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_DISABLED,
+                        awaitingSave == null, mx, my, tip, "还原全部神化改动");
+            }
+            if (addBtnW > 0) {
+                action(gg, headerButtons, "apoth:add_affix", addBtnX, y + 3, addBtnW, 17, "", VaeIcon.ADD,
+                        VaeDrawHelper.ButtonTone.STONE, awaitingSave == null ? VaeTheme.ACCENT_COPPER : VaeTheme.TEXT_DISABLED,
+                        awaitingSave == null, mx, my, tip, "添加神化词条");
+            }
+        }
+    }
+
+    private void renderApothGemItemPanel(GuiGraphics gg, int x, int y, int w, int clippedY, int mx, int my, List<String> tip) {
+        if (apothDraft == null) return;
+        int h = 56;
+        gg.fill(x, y, x + w, y + h - 1, VaeTheme.BG_ROW);
+        VaeDrawHelper.drawRowSeparator(gg, x, y + h - 1, w);
+        if (y + 22 > clippedY) return;
+
+        // Row 1: Gem icon + localized gem name + [更换种类]
+        ItemStack previewGem = ApotheosisBridge.createGemStack(apothDraft.profile.gemItemId, apothDraft.profile.rarityId);
+        if (!previewGem.isEmpty()) {
+            gg.renderItem(previewGem, x + 7, y + 6);
+        } else {
+            VaeIcon.GEM.drawCentered(gg, x + 15f, y + 14f, 12f, ApotheosisBridge.getRarityColor(apothDraft.profile.rarityId));
+        }
+        int changeW = 68;
+        int changeX = x + w - changeW - 6;
+        String gemName = ApotheosisBridge.getGemDisplayName(apothDraft.profile.gemItemId, apothDraft.profile.rarityId);
+        int gemCol = ApotheosisBridge.getRarityColor(apothDraft.profile.rarityId);
+        VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(gemName, Math.max(30, changeX - (x + 28) - 6)),
+                x + 28, y + 8, gemCol);
+        action(gg, headerButtons, "apoth:gem_item_pick", changeX, y + 5, changeW, 17, "更换种类", VaeIcon.SWAP,
+                VaeDrawHelper.ButtonTone.STONE, awaitingSave == null ? VaeTheme.BRASS_TEXT : VaeTheme.TEXT_DISABLED,
+                awaitingSave == null, mx, my, tip, "切换为其他已注册的神化宝石");
+
+        // Row 2: Purity selector: ◀ [Rarity Dropdown] ▶ [最高] [还原]
+        int r2y = y + 30;
+        if (r2y + 17 > clippedY) return;
+        VaeDrawHelper.drawText(gg, "纯度", x + 8, VaeDrawHelper.centeredTextY(r2y, 17), VaeTheme.TEXT_MUTED);
+        int cx = x + 34;
+
+        List<RarityInfo> allowed = ApotheosisBridge.getSupportedRaritiesForGem(apothDraft.profile.gemItemId);
+        int curIdx = findRarityIndex(allowed, apothDraft.profile.rarityId);
+        boolean canPrev = awaitingSave == null && curIdx > 0;
+        boolean canNext = awaitingSave == null && curIdx >= 0 && curIdx < allowed.size() - 1;
+        action(gg, headerButtons, "apoth:gem_item_pur_prev", cx, r2y, 16, 17, "", VaeIcon.CHEVRON_LEFT,
+                VaeDrawHelper.ButtonTone.STONE, canPrev ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_DISABLED,
+                canPrev, mx, my, tip, "降低一阶纯度");
+        cx += 18;
+
+        int revertX = x + w - 24;
+        boolean modified = apothDraft.hasProfileDiff();
+        int maxW = 44;
+        int maxX = revertX - maxW - 4;
+        int nextX = maxX - 18 - 4;
+        int dropW = Math.max(46, Math.min(110, nextX - cx - 2));
+
+        String rLabel = ApotheosisBridge.getRarityDisplayName(apothDraft.profile.rarityId);
+        apothRarityBtnRect = new ButtonRect("apoth:rarity_dropdown", cx, r2y, dropW, 17);
+        if (awaitingSave == null) headerButtons.add(apothRarityBtnRect);
+        boolean dropHov = apothRarityBtnRect.hit(mx, my);
+        VaeDrawHelper.drawDropdownButton(gg, cx, r2y, dropW, 17, null, rLabel,
+                VaeDrawHelper.ButtonTone.STONE, gemCol, dropHov && awaitingSave == null, awaitingSave == null);
+        if (dropHov) tip.add("点击选择宝石纯度（自动限定在该宝石支持的合法范围内）");
+
+        action(gg, headerButtons, "apoth:gem_item_pur_next", cx + dropW + 2, r2y, 16, 17, "", VaeIcon.CHEVRON_RIGHT,
+                VaeDrawHelper.ButtonTone.STONE, canNext ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_DISABLED,
+                canNext, mx, my, tip, "提升一阶纯度");
+
+        boolean isMax = !allowed.isEmpty() && curIdx == allowed.size() - 1;
+        action(gg, headerButtons, "apoth:gem_item_pur_max", maxX, r2y, maxW, 17, "最高", VaeIcon.CROWN,
+                isMax ? VaeDrawHelper.ButtonTone.WARNING : VaeDrawHelper.ButtonTone.STONE,
+                isMax ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_SECONDARY,
+                awaitingSave == null && !isMax, mx, my, tip, "一键提升至该宝石支持的最高纯度");
+
+        action(gg, headerButtons, "apoth:revert_all", revertX, r2y, 18, 17, "", VaeIcon.RESET,
+                VaeDrawHelper.ButtonTone.STONE, modified && awaitingSave == null ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_DISABLED,
+                modified && awaitingSave == null, mx, my, tip, "还原宝石改动");
+    }
+
+    private void renderApothSocketBar(GuiGraphics gg, int x, int y, int w, int clippedY, int mx, int my, List<String> tip) {
+        if (apothDraft == null) return;
+        int barH = 26;
+        gg.fill(x, y, x + w, y + barH - 1, VaeTheme.BG_ROW_ALT);
+        VaeDrawHelper.drawRowSeparator(gg, x, y + barH - 1, w);
+        if (y + 20 > clippedY) return;
+
+        int cy = y + 4;
+        int cx = x + 7;
+        VaeIcon.GEM.drawCentered(gg, cx + 5f, cy + 8.5f, 10f, VaeTheme.ACCENT_COPPER);
+        cx += 14;
+        String lbl = "宝石插槽";
+        VaeDrawHelper.drawText(gg, lbl, cx, VaeDrawHelper.centeredTextY(cy, 17), VaeTheme.TEXT_SECONDARY);
+        cx += VaeDrawHelper.textWidth(lbl) + 6;
+
+        int minAllowed = ApotheosisRuleData.MIN_SOCKETS;
+        boolean canDec = awaitingSave == null && apothDraft.sockets > minAllowed;
+        boolean canInc = awaitingSave == null && apothDraft.sockets < ApotheosisRuleData.MAX_SOCKETS;
+        action(gg, headerButtons, "apoth:sock_minus", cx, cy, 16, 17, "", VaeIcon.MINUS,
+                VaeDrawHelper.ButtonTone.STONE, canDec ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_DISABLED,
+                canDec, mx, my, tip,
+                "减少 1 个宝石插槽");
+        cx += 18;
+
+        int valCol = apothDraft.sockets != apothDraft.origSockets ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_PRIMARY;
+        VaeDrawHelper.drawInputCell(gg, cx, cy, 24, 17, String.valueOf(apothDraft.sockets), valCol, false);
+        if (VaeDrawHelper.hit(mx, my, cx, cy, 24, 17) && tip.isEmpty()) {
+            int eventDelta = apothDraft.effectiveSockets - apothDraft.sockets;
+            String extra = eventDelta != 0
+                    ? ("（另有 " + (eventDelta > 0 ? "+" : "") + eventDelta + " 孔来自其他效果）") : "";
+            tip.add("基础神化宝石插槽数：" + apothDraft.sockets + " 孔（范围 0~12）" + extra);
+            tip.add(instanceMode ? "单件模式：仅修改此件装备的孔数" : "同类全局：作用于世界内所有同类装备");
+        }
+        cx += 26;
+
+        action(gg, headerButtons, "apoth:sock_plus", cx, cy, 16, 17, "", VaeIcon.ADD,
+                VaeDrawHelper.ButtonTone.STONE, canInc ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_DISABLED,
+                canInc, mx, my, tip, "增加 1 个宝石插槽（上限 12）");
+        cx += 22;
+
+        int revertX = x + w - 22;
+        boolean sockChanged = apothDraft.socketsModified || apothDraft.sockets != apothDraft.origSockets;
+        action(gg, headerButtons, "apoth:sock_revert", revertX, cy, 18, 17, "", VaeIcon.RESET,
+                VaeDrawHelper.ButtonTone.STONE, sockChanged && awaitingSave == null ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_DISABLED,
+                sockChanged && awaitingSave == null, mx, my, tip, "还原插槽数改动");
+
+        // Quick preset buttons 0..4 when space permits, otherwise diamond pips
+        int rightSpace = revertX - cx - 6;
+        if (rightSpace >= 82) {
+            int qW = 15;
+            for (int q = 0; q <= 4; q++) {
+                boolean enabled = awaitingSave == null && q >= minAllowed;
+                boolean sel = apothDraft.sockets == q;
+                action(gg, headerButtons, "apoth:sock_set:" + q, cx, cy, qW, 17, String.valueOf(q), null,
+                        sel ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
+                        !enabled ? VaeTheme.TEXT_DISABLED : (sel ? VaeTheme.BRASS_TEXT : VaeTheme.TEXT_SECONDARY),
+                        enabled, mx, my, tip, "快速设为 " + q + " 个宝石插槽");
+                cx += qW + 2;
+            }
+            if (revertX - cx >= 28) {
+                int maxPips = Math.min(4, (revertX - cx - 4) / 9);
+                VaeDrawHelper.drawGemSocketPips(gg, cx + 4, cy + 5,
+                        instanceMode ? apothDraft.profile.gems.size() : 0, apothDraft.effectiveSockets, maxPips, VaeTheme.ACCENT_COPPER);
+            }
+        } else if (rightSpace >= 16) {
+            int maxPips = Math.min(4, rightSpace / 9);
+            VaeDrawHelper.drawGemSocketPips(gg, cx, cy + 5,
+                    instanceMode ? apothDraft.profile.gems.size() : 0, apothDraft.effectiveSockets, maxPips, VaeTheme.ACCENT_COPPER);
+        }
+    }
+
+    private void renderApothRarityBar(GuiGraphics gg, int x, int y, int w, int clippedY, int mx, int my, List<String> tip) {
+        if (apothDraft == null) return;
+        int barH = 26;
+        gg.fill(x, y, x + w, y + barH - 1, VaeTheme.BG_ROW);
+        VaeDrawHelper.drawRowSeparator(gg, x, y + barH - 1, w);
+        if (y + 20 > clippedY) return;
+
+        int cy = y + 4;
+        int cx = x + 7;
+        VaeIcon.CROWN.drawCentered(gg, cx + 5f, cy + 8.5f, 10f,
+                apothDraft.profile.rarityId.isEmpty() ? VaeTheme.TEXT_MUTED : ApotheosisBridge.getRarityColor(apothDraft.profile.rarityId));
+        cx += 14;
+        String lbl = "装备稀有度";
+        VaeDrawHelper.drawText(gg, lbl, cx, VaeDrawHelper.centeredTextY(cy, 17), VaeTheme.TEXT_SECONDARY);
+        cx += VaeDrawHelper.textWidth(lbl) + 6;
+
+        List<RarityInfo> allRarities = ApotheosisBridge.getAllRarities();
+        int curIdx = findRarityIndex(allRarities, apothDraft.profile.rarityId);
+        boolean canPrev = awaitingSave == null && !allRarities.isEmpty() && curIdx > 0;
+        boolean canNext = awaitingSave == null && !allRarities.isEmpty() && (curIdx < 0 || curIdx < allRarities.size() - 1);
+
+        action(gg, headerButtons, "apoth:rarity_prev", cx, cy, 16, 17, "", VaeIcon.CHEVRON_LEFT,
+                VaeDrawHelper.ButtonTone.STONE, canPrev ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_DISABLED,
+                canPrev, mx, my, tip, "降一阶稀有度");
+        cx += 18;
+
+        int clearBtnX = x + w - 22;
+        boolean hasRarity = !apothDraft.profile.rarityId.isEmpty();
+        int nextBtnW = 16;
+        int dropW = Math.max(54, Math.min(118, clearBtnX - cx - nextBtnW - 10));
+
+        String rLabel = ApotheosisBridge.getRarityDisplayName(apothDraft.profile.rarityId);
+        int rCol = hasRarity ? ApotheosisBridge.getRarityColor(apothDraft.profile.rarityId) : VaeTheme.TEXT_MUTED;
+        apothRarityBtnRect = new ButtonRect("apoth:rarity_dropdown", cx, cy, dropW, 17);
+        if (awaitingSave == null) headerButtons.add(apothRarityBtnRect);
+        boolean dropHov = apothRarityBtnRect.hit(mx, my);
+        VaeDrawHelper.drawDropdownButton(gg, cx, cy, dropW, 17, null, rLabel,
+                hasRarity ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
+                rCol, dropHov && awaitingSave == null, awaitingSave == null);
+        if (dropHov) {
+            tip.add("装备稀有度决定名称颜色与全部词条的数值上限区间");
+            tip.add("点击下拉选择任意稀有度（包括整合包自定义稀有度）");
+        }
+        cx += dropW + 2;
+
+        action(gg, headerButtons, "apoth:rarity_next", cx, cy, nextBtnW, 17, "", VaeIcon.CHEVRON_RIGHT,
+                VaeDrawHelper.ButtonTone.STONE, canNext ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_DISABLED,
+                canNext, mx, my, tip, "升一阶稀有度");
+
+        action(gg, headerButtons, "apoth:rarity_clear", clearBtnX, cy, 18, 17, "", VaeIcon.CLOSE,
+                VaeDrawHelper.ButtonTone.STONE, hasRarity && awaitingSave == null ? VaeTheme.ACCENT_RED : VaeTheme.TEXT_DISABLED,
+                hasRarity && awaitingSave == null, mx, my, tip, "清除神化稀有度标签");
+    }
+
+    private void renderApothAffixSubheader(GuiGraphics gg, int x, int y, int w, int clippedY, int mx, int my, List<String> tip) {
+        if (apothDraft == null) return;
+        int h = 21;
+        gg.fill(x, y, x + w, y + h, VaeTheme.BG_HEADER);
+        VaeDrawHelper.drawRowSeparator(gg, x, y + h, w);
+        if (y + 16 > clippedY) return;
+
+        int cnt = apothDraft.profile.affixes.size();
+        VaeDrawHelper.drawText(gg, "神化词条 (" + cnt + ")", x + 8, VaeDrawHelper.centeredTextY(y, h), VaeTheme.TEXT_SECONDARY);
+
+        int addW = 48;
+        int addX = x + w - addW - 4;
+        action(gg, headerButtons, "apoth:add_affix", addX, y + 2, addW, 17, "词条", VaeIcon.ADD,
+                VaeDrawHelper.ButtonTone.STONE, awaitingSave == null ? VaeTheme.ACCENT_COPPER : VaeTheme.TEXT_DISABLED,
+                awaitingSave == null, mx, my, tip, "从神化词条库添加新词条");
+
+        boolean anyBelowMax = apothDraft.profile.affixes.stream()
+                .anyMatch(e -> ApotheosisRuleData.levelToPercent(e.level) < 100);
+        if (cnt > 0) {
+            int maxW = 52;
+            int maxX = addX - maxW - 4;
+            action(gg, headerButtons, "apoth:max_all_rolls", maxX, y + 2, maxW, 17, "满Roll", VaeIcon.CROWN,
+                    anyBelowMax ? VaeDrawHelper.ButtonTone.WARNING : VaeDrawHelper.ButtonTone.STONE,
+                    anyBelowMax && awaitingSave == null ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_DISABLED,
+                    anyBelowMax && awaitingSave == null, mx, my, tip, "一键将全部已有词条品质拉满至 100%");
+        }
+    }
+
+    private void renderApothAffixEmpty(GuiGraphics gg, int x, int y, int w, int clippedY, int mx, int my, List<String> tip) {
+        int h = 26;
+        int hitH = Math.min(h, Math.max(0, clippedY - y));
+        boolean enabled = awaitingSave == null && hitH > 4;
+        ButtonRect btn = new ButtonRect("apoth:add_affix", x + 6, y + 3, w - 12, Math.max(0, hitH - 5));
+        boolean hov = enabled && btn.hit(mx, my);
+        if (enabled) headerButtons.add(btn);
+        gg.fill(x, y, x + w, y + h - 1, VaeTheme.BG_ROW);
+        VaeDrawHelper.drawRowSeparator(gg, x, y + h - 1, w);
+        VaeDrawHelper.drawIconLabelButton(gg, x + 6, y + 3, w - 12, 19, VaeIcon.ADD, "添加神化词条",
+                VaeDrawHelper.ButtonTone.STONE, hov ? VaeTheme.BRASS_TEXT : VaeTheme.TEXT_SECONDARY, hov, enabled);
+        if (hov && tip.isEmpty()) tip.add("从神化词条库选择属性/能力/药水词条（添加时若需要更高稀有度将自动升级）");
+    }
+
+    private void renderApothAffixRow(GuiGraphics gg, AffixEntry entry, int index, int x, int y, int w, int clippedY,
+                                     int mx, int my, List<String> tip) {
+        if (apothDraft == null) return;
+        int cardH = 44;
+        boolean hovered = VaeDrawHelper.hit(mx, my, x, y, w, cardH - 1);
+        int pct = ApotheosisRuleData.levelToPercent(entry.level);
+        Map<String, Float> origMap = ApotheosisRuleData.toAffixMap(apothDraft.origProfile.affixes);
+        Float origLv = origMap.get(entry.affixId.toLowerCase(Locale.ROOT));
+        boolean isAdded = origLv == null;
+        int origPct = origLv != null ? ApotheosisRuleData.levelToPercent(origLv) : pct;
+        boolean isChanged = !isAdded && origPct != pct;
+        boolean activeAtRarity = ApotheosisBridge.isAffixActiveAtRarity(selectedStack, apothDraft.profile.rarityId, entry.affixId);
+
+        int rowBg = hovered ? VaeTheme.BG_ROW_HOVER : (index % 2 == 0 ? VaeTheme.BG_ROW : VaeTheme.BG_ROW_ALT);
+        gg.fill(x, y, x + w, y + cardH - 1, rowBg);
+        if (isAdded) {
+            gg.fill(x, y, x + 2, y + cardH - 1, VaeTheme.ACCENT_GREEN);
+        } else if (isChanged) {
+            gg.fill(x, y, x + 2, y + cardH - 1, VaeTheme.ACCENT_GOLD);
+        } else if (!activeAtRarity) {
+            gg.fill(x, y, x + 2, y + cardH - 1, VaeTheme.ACCENT_RED);
+        }
+        VaeDrawHelper.drawRowSeparator(gg, x, y + cardH - 1, w);
+
+        // Top half: live localized effect description + type badge + right diff text
+        String effectText = ApotheosisBridge.getAffixEffectDescription(selectedStack, apothDraft.profile.rarityId, entry.affixId, entry.level);
+        String affixName = ApotheosisBridge.getAffixDisplayName(entry.affixId);
+        String typeLabel = ApotheosisBridge.affixTypeLabel(ApotheosisBridge.getAffixType(entry.affixId));
+        String rightText = isAdded ? ("新增 " + pct + "%")
+                : isChanged ? (origPct + "% → " + pct + "%")
+                : (pct + "%");
+        int rightCol = isAdded ? VaeTheme.ACCENT_GREEN
+                : isChanged ? (pct > origPct ? VaeTheme.ACCENT_GREEN : VaeTheme.ACCENT_RED)
+                : (pct >= 100 ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_MUTED);
+        int rightW = VaeDrawHelper.textWidth(rightText);
+        VaeDrawHelper.drawText(gg, rightText, x + w - rightW - 7, y + 5, rightCol);
+
+        int textX = x + 8;
+        int textRight = x + w - rightW - 14;
+        if (!activeAtRarity) {
+            VaeIcon.WARNING.drawCentered(gg, textX + 4.5f, y + 9.5f, 9f, VaeTheme.ACCENT_GOLD);
+            textX += 13;
+        }
+        String displayLine = effectText.isBlank() ? affixName : effectText;
+        String trimmedEffect = VaeDrawHelper.trim(displayLine, Math.max(40, textRight - textX - 28));
+        VaeDrawHelper.drawText(gg, trimmedEffect, textX, y + 5, activeAtRarity ? VaeTheme.TEXT_PRIMARY : VaeTheme.TEXT_MUTED);
+        int tagX = textX + VaeDrawHelper.textWidth(trimmedEffect) + 5;
+        if (tagX + 24 <= textRight) {
+            VaeDrawHelper.drawInlineTag(gg, tagX, y + 4, typeLabel, VaeTheme.ACCENT_COPPER);
+        }
+
+        // Bottom half: 0~100% Roll calibration slider + − [85%] + [替换] [删除]
+        int cy = y + 21;
+        int delX = x + w - 22;
+        int replaceW = 18;
+        int replaceX = delX - replaceW - 3;
+        int plusX = replaceX - STEPPER_W - 4;
+        int valW = 42;
+        int valX = plusX - valW - 2;
+        int minusX = valX - STEPPER_W - 2;
+        int slX = x + 8;
+        int slW = minusX - slX - 8;
+
+        boolean controlsVisible = cy + ROW_CONTROL_H <= clippedY + 2;
+        if (controlsVisible) {
+            boolean delHov = VaeDrawHelper.hit(mx, my, delX, cy, 18, ROW_CONTROL_H);
+            iconRowButton(gg, delX, cy, 18, VaeIcon.TRASH,
+                    delHov ? VaeDrawHelper.ButtonTone.DANGER : VaeDrawHelper.ButtonTone.STONE,
+                    delHov ? VaeTheme.ACCENT_RED : VaeTheme.TEXT_MUTED, mx, my, tip, "移除此神化词条");
+            iconRowButton(gg, replaceX, cy, replaceW, VaeIcon.SWAP, VaeDrawHelper.ButtonTone.STONE,
+                    VaeTheme.BRASS_TEXT, mx, my, tip, "替换为其他神化词条");
+
+            if (slW >= 24) {
+                double ratio = pct / 100.0;
+                double anchor = !isAdded ? (origPct / 100.0) : -1.0;
+                int fillCol = pct >= 100 ? VaeTheme.ACCENT_GOLD : VaeTheme.BRASS_FILL;
+                VaeDrawHelper.drawCalibrationSlider(gg, slX, cy, slW, ROW_CONTROL_H, ratio, anchor, !isAdded, fillCol, false);
+            }
+
+            rowButton(gg, minusX, cy, STEPPER_W, "−", VaeTheme.TEXT_SECONDARY, mx, my);
+            if (!(inlineKind == InlineTargetKind.APOTH_AFFIX && inlineRowIndex == index)) {
+                boolean valHov = VaeDrawHelper.hit(mx, my, valX, cy, valW, ROW_CONTROL_H);
+                int pctCol = pct >= 100 ? VaeTheme.ACCENT_GOLD : VaeTheme.TEXT_PRIMARY;
+                VaeDrawHelper.drawInputCell(gg, valX, cy, valW, ROW_CONTROL_H, pct + "%", pctCol, valHov);
+                if (valHov) {
+                    tip.add("词条品质 Roll：" + pct + "%（左键输入 0~100 · 右键一键拉满 100%）");
+                    tip.add("拖动滑块直接调整 · 按住 Shift 点击 +/− ±10%");
+                }
+            }
+            rowButton(gg, plusX, cy, STEPPER_W, "+", VaeTheme.TEXT_SECONDARY, mx, my);
+
+            activeApothAffixZones.add(new ApothAffixHitZone(index, x, y, w, Math.min(cardH, Math.max(0, clippedY - y)),
+                    slX, slW, minusX, valX, valW, plusX, replaceX, replaceW, delX, 18));
+        }
+
+        if (VaeDrawHelper.hit(mx, my, x, y, w, 20) && tip.isEmpty()) {
+            tip.add(displayLine);
+            tip.add("词条: " + affixName + " · " + typeLabel + (advancedMode ? " (" + entry.affixId + ")" : ""));
+            if (!activeAtRarity) {
+                String req = ApotheosisBridge.findMinSupportedRarityForAffix(selectedStack, entry.affixId);
+                tip.add(req != null
+                        ? "⚠ 当前稀有度下此词条不生效，需要「" + ApotheosisBridge.getRarityDisplayName(req) + "」或更高稀有度"
+                        : "⚠ 此词条在当前装备/稀有度下可能不生效");
+            }
+            tip.add("当前品质 Roll: " + pct + "%（右键百分比框可一键拉满 100%）");
+        }
+    }
+
+    private void renderApothGemSubheader(GuiGraphics gg, int x, int y, int w, int clippedY, int mx, int my, List<String> tip) {
+        if (apothDraft == null) return;
+        int h = 21;
+        gg.fill(x, y, x + w, y + h, VaeTheme.BG_HEADER);
+        VaeDrawHelper.drawRowSeparator(gg, x, y + h, w);
+        if (y + 16 > clippedY) return;
+
+        int filled = apothDraft.profile.gems.size();
+        VaeDrawHelper.drawText(gg, "镶嵌宝石 (" + filled + "/" + apothDraft.effectiveSockets + ")",
+                x + 8, VaeDrawHelper.centeredTextY(y, h), VaeTheme.TEXT_SECONDARY);
+
+        int addW = 64;
+        int addX = x + w - addW - 4;
+        boolean canAdd = awaitingSave == null && filled < ApotheosisRuleData.MAX_SOCKETS;
+        action(gg, headerButtons, "apoth:add_gem", addX, y + 2, addW, 17, "镶嵌宝石", VaeIcon.ADD,
+                VaeDrawHelper.ButtonTone.STONE, canAdd ? VaeTheme.ACCENT_COPPER : VaeTheme.TEXT_DISABLED,
+                canAdd, mx, my, tip,
+                filled >= apothDraft.effectiveSockets
+                        ? "选择神化宝石镶嵌（空孔不足时自动扩充 1 个插槽）"
+                        : "从神化宝石库选择宝石镶嵌至空插槽");
+    }
+
+    private void renderApothGemEmpty(GuiGraphics gg, int x, int y, int w, int clippedY, int mx, int my, List<String> tip) {
+        int h = 26;
+        int hitH = Math.min(h, Math.max(0, clippedY - y));
+        boolean enabled = awaitingSave == null && hitH > 4;
+        ButtonRect btn = new ButtonRect("apoth:add_gem", x + 6, y + 3, w - 12, Math.max(0, hitH - 5));
+        boolean hov = enabled && btn.hit(mx, my);
+        if (enabled) headerButtons.add(btn);
+        gg.fill(x, y, x + w, y + h - 1, VaeTheme.BG_ROW);
+        VaeDrawHelper.drawRowSeparator(gg, x, y + h - 1, w);
+        VaeDrawHelper.drawIconLabelButton(gg, x + 6, y + 3, w - 12, 19, VaeIcon.GEM, "镶嵌神化宝石",
+                VaeDrawHelper.ButtonTone.STONE, hov ? VaeTheme.ACCENT_COPPER : VaeTheme.TEXT_SECONDARY, hov, enabled);
+        if (hov && tip.isEmpty()) tip.add("从神化宝石库选择适合此装备的宝石镶嵌（空孔不足时自动扩孔）");
+    }
+
+    private void renderApothGemRow(GuiGraphics gg, GemSlotEntry entry, int index, int x, int y, int w, int clippedY,
+                                   int mx, int my, List<String> tip) {
+        if (apothDraft == null) return;
+        int cardH = 38;
+        boolean hovered = VaeDrawHelper.hit(mx, my, x, y, w, cardH - 1);
+        ItemStack gemStack = ApotheosisBridge.materializeGemStack(entry);
+        String gemName = ApotheosisBridge.getGemDisplayName(entry.gemId, entry.rarityId);
+        int gemCol = ApotheosisBridge.getRarityColor(entry.rarityId);
+        String bonus = ApotheosisBridge.getGemBonusDescription(selectedStack, gemStack);
+
+        List<RarityInfo> allowed = ApotheosisBridge.getSupportedRaritiesForGem(entry.gemId);
+        int rIdx = findRarityIndex(allowed, entry.rarityId);
+        boolean canPrev = rIdx > 0;
+        boolean canNext = rIdx >= 0 && rIdx < allowed.size() - 1;
+
+        int rowBg = hovered ? VaeTheme.BG_ROW_HOVER : (index % 2 == 0 ? VaeTheme.BG_ROW : VaeTheme.BG_ROW_ALT);
+        gg.fill(x, y, x + w, y + cardH - 1, rowBg);
+        VaeDrawHelper.drawRowSeparator(gg, x, y + cardH - 1, w);
+
+        if (!gemStack.isEmpty()) {
+            gg.renderItem(gemStack, x + 6, y + 10);
+        } else {
+            VaeIcon.GEM.drawCentered(gg, x + 14f, y + 18.5f, 11f, gemCol);
+        }
+        int textX = x + 26;
+
+        int cy = y + 10;
+        int delX = x + w - 22;
+        int replaceW = 18;
+        int replaceX = delX - replaceW - 3;
+        int nextX = replaceX - STEPPER_W - 4;
+        int purW = 42;
+        int purX = nextX - purW - 2;
+        int prevX = purX - STEPPER_W - 2;
+
+        boolean controlsVisible = cy + ROW_CONTROL_H <= clippedY + 2;
+        if (controlsVisible) {
+            boolean delHov = VaeDrawHelper.hit(mx, my, delX, cy, 18, ROW_CONTROL_H);
+            iconRowButton(gg, delX, cy, 18, VaeIcon.TRASH,
+                    delHov ? VaeDrawHelper.ButtonTone.DANGER : VaeDrawHelper.ButtonTone.STONE,
+                    delHov ? VaeTheme.ACCENT_RED : VaeTheme.TEXT_MUTED, mx, my, tip, "取下/移除此宝石");
+            iconRowButton(gg, replaceX, cy, replaceW, VaeIcon.SWAP, VaeDrawHelper.ButtonTone.STONE,
+                    VaeTheme.BRASS_TEXT, mx, my, tip, "替换为其他宝石");
+
+            boolean prevHov = canPrev && VaeDrawHelper.hit(mx, my, prevX, cy, STEPPER_W, ROW_CONTROL_H);
+            VaeDrawHelper.drawIconButton(gg, prevX, cy, STEPPER_W, ROW_CONTROL_H, VaeIcon.CHEVRON_LEFT, 8,
+                    VaeDrawHelper.ButtonTone.STONE, canPrev ? VaeTheme.TEXT_SECONDARY : VaeTheme.TEXT_DISABLED, prevHov, canPrev);
+
+            String purLbl = ApotheosisBridge.getRarityDisplayName(entry.rarityId);
+            boolean purHov = VaeDrawHelper.hit(mx, my, purX, cy, purW, ROW_CONTROL_H);
+            VaeDrawHelper.drawInputCell(gg, purX, cy, purW, ROW_CONTROL_H, VaeDrawHelper.trim(purLbl, purW - 6), gemCol, purHov);
+            if (purHov) {
+                tip.add("宝石纯度：" + purLbl + "（左键升阶 · 右键一键最高纯度）");
+            }
+
+            boolean nextHov = canNext && VaeDrawHelper.hit(mx, my, nextX, cy, STEPPER_W, ROW_CONTROL_H);
+            VaeDrawHelper.drawIconButton(gg, nextX, cy, STEPPER_W, ROW_CONTROL_H, VaeIcon.CHEVRON_RIGHT, 8,
+                    VaeDrawHelper.ButtonTone.STONE, canNext ? VaeTheme.TEXT_SECONDARY : VaeTheme.TEXT_DISABLED, nextHov, canNext);
+
+            activeApothGemZones.add(new ApothGemHitZone(index, x, y, w, Math.min(cardH, Math.max(0, clippedY - y)),
+                    prevX, purX, purW, nextX, replaceX, replaceW, delX, 18));
+        }
+
+        int textMaxW = Math.max(30, prevX - textX - 6);
+        VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(gemName, textMaxW), textX, y + 5, gemCol);
+        String sub = !bonus.isEmpty() ? bonus : (entry.gemId.isEmpty() ? "神化宝石" : entry.gemId);
+        VaeDrawHelper.drawText(gg, VaeDrawHelper.trim(sub, textMaxW), textX, y + 20,
+                !bonus.isEmpty() ? VaeTheme.ACCENT_GREEN : VaeTheme.TEXT_MUTED);
+
+        if (hovered && tip.isEmpty()) {
+            tip.add(gemName + (advancedMode && !entry.gemId.isEmpty() ? " (" + entry.gemId + ")" : ""));
+            if (!bonus.isEmpty()) tip.add("效果: " + bonus);
+            tip.add("右键纯度框一键升至最高纯度");
+        }
+    }
+
+    private static int findRarityIndex(List<RarityInfo> list, @Nullable String rarityId) {
+        if (rarityId == null || rarityId.isBlank() || list.isEmpty()) return -1;
+        String norm = ApotheosisBridge.normalizeRarityId(rarityId);
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i).id().equalsIgnoreCase(norm)) return i;
+        }
+        return -1;
+    }
+
     // ==================== Workspace 1: Right Unified Live Inspector ====================
 
     private void renderInspector(GuiGraphics gg, int mx, int my, List<String> tip) {
@@ -2576,9 +3485,26 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         int y = bodyY + 23;
         int h = bodyY + bodyH - y - 2;
         analysis.render(this, gg, x, y, w, h, mx, my, selectedStack, activeSlot, selectedItemId, instanceMode,
-                this::collectCandidateAttrEntries, collectNbtPreviewEntries(),
+                this::collectCandidateAttrEntries, this::collectCandidateNbtRules, collectNbtPreviewEntries(),
                 origEnchants, instanceMode && enchantDraft != null ? enchantDraft.entries : null,
-                origSpellState, spellDraft != null ? spellDraft.toState() : null, draftChanges > 0, tip);
+                origSpellState, spellDraft != null ? spellDraft.toState() : null,
+                buildApothPreview(), draftChanges > 0, tip);
+    }
+
+    @Nullable
+    private WorkbenchAnalysis.ApotheosisPreview buildApothPreview() {
+        if (apothDraft == null) return null;
+        return new WorkbenchAnalysis.ApotheosisPreview(
+                true,
+                apothDraft.gemItem,
+                apothDraft.origSockets,
+                apothDraft.sockets,
+                apothDraft.origEffectiveSockets,
+                apothDraft.effectiveSockets,
+                apothDraft.socketsModified || apothDraft.sockets != apothDraft.origSockets,
+                apothDraft.origProfile,
+                instanceMode ? apothDraft.profile : null
+        );
     }
 
     // ==================== Workspace 1: Bottom Action Bar ====================
@@ -2605,12 +3531,11 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                 canReset, mx, my, tip,
                 instanceMode ? "清除此件物品的所有单件修改并恢复原貌" : "清除该物品的单品全局规则并恢复原版默认数值");
 
-        boolean hasAnyEdits = !collectCandidateAttrEntries().isEmpty() || !collectCandidateNbtRules().isEmpty();
         int tplX = x + resetW + 5;
         int tplW = winW >= 540 ? 66 : 22;
         action(gg, bottomButtons, "preset", tplX, by, tplW, 20, winW >= 540 ? "存为模板" : "", VaeIcon.BOOKMARK,
-                VaeDrawHelper.ButtonTone.STONE, hasAnyEdits ? VaeTheme.TEXT_SECONDARY : VaeTheme.TEXT_DISABLED,
-                awaitingSave == null && hasAnyEdits, mx, my, tip, "把当前属性配置另存为可复用模板");
+                VaeDrawHelper.ButtonTone.STONE, hasPresetEntries ? VaeTheme.TEXT_SECONDARY : VaeTheme.TEXT_DISABLED,
+                awaitingSave == null && hasPresetEntries, mx, my, tip, "把当前属性配置另存为可复用模板");
 
         // Right: Draft Staging & Save CTA
         boolean pending = awaitingSave != null;
@@ -2647,8 +3572,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         record SettingItem(String id, String label, VaeIcon icon, @Nullable Boolean toggleState) {}
         List<SettingItem> items = List.of(
                 new SettingItem("advanced", "专业视图（ID/SNBT）", VaeIcon.DATA, advancedMode),
-                new SettingItem("scale", "界面缩放 · " + getScaleModeLabel(), VaeIcon.EYE, null),
-                new SettingItem("compact", "精简窗口模式", VaeIcon.BOLT, compactMode)
+                new SettingItem("scale", "界面缩放 · " + getScaleModeLabel(), VaeIcon.EYE, null)
         );
         int w = 152;
         int x = winX + winW - w - 10;
@@ -2855,6 +3779,8 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
             activeRowZones.clear();
             activeEnchantZones.clear();
             activeSpellZones.clear();
+            activeApothAffixZones.clear();
+            activeApothGemZones.clear();
         })) {
             return true;
         }
@@ -2871,6 +3797,14 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
             for (EnchantRowHitZone ez : activeEnchantZones) {
                 if (!VaeDrawHelper.hit(mx, my, ez.x, ez.y, ez.w, ez.h)) continue;
                 if (dispatchEnchantRowRightClick(ez, mx, my)) return true;
+            }
+            for (ApothAffixHitZone az : activeApothAffixZones) {
+                if (!VaeDrawHelper.hit(mx, my, az.x, az.y, az.w, az.h)) continue;
+                if (dispatchApothAffixRightClick(az, mx, my)) return true;
+            }
+            for (ApothGemHitZone gz : activeApothGemZones) {
+                if (!VaeDrawHelper.hit(mx, my, gz.x, gz.y, gz.w, gz.h)) continue;
+                if (dispatchApothGemRightClick(gz, mx, my)) return true;
             }
         }
         if (button != 0) return super.mouseClickedScaled(mx, my, button);
@@ -2912,6 +3846,14 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                 if (!VaeDrawHelper.hit(mx, my, sz.x, sz.y, sz.w, sz.h)) continue;
                 if (dispatchSpellRowClick(sz, mx, my)) return true;
             }
+            for (ApothAffixHitZone az : activeApothAffixZones) {
+                if (!VaeDrawHelper.hit(mx, my, az.x, az.y, az.w, az.h)) continue;
+                if (dispatchApothAffixClick(az, mx, my)) return true;
+            }
+            for (ApothGemHitZone gz : activeApothGemZones) {
+                if (!VaeDrawHelper.hit(mx, my, gz.x, gz.y, gz.w, gz.h)) continue;
+                if (dispatchApothGemClick(gz, mx, my)) return true;
+            }
             for (RowHitZone zone : activeRowZones) {
                 if (!VaeDrawHelper.hit(mx, my, zone.x, zone.y, zone.w, zone.h)) continue;
                 if (zone.isNbt ? dispatchNbtRowClick(zone, mx, my) : dispatchAttrRowClick(zone, mx, my)) return true;
@@ -2929,12 +3871,6 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         switch (id) {
             case "close" -> onClose();
             case "settings" -> settingsOpen = !settingsOpen;
-            case "compact" -> {
-                compactMode = !compactMode;
-                libraryOpen = !compactMode;
-                narrowView = EditorNarrowView.EDITOR;
-                computeLayout();
-            }
             case "scale" -> {
                 cycleScaleMode();
                 computeUiScale();
@@ -3197,8 +4133,40 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                     ClientRuleState.showToast("已还原法术改动");
                 }
             }
+            case "group:apoth" -> {
+                apothCollapsed = !apothCollapsed;
+                rebuildEditorLines();
+            }
+            case "apoth:sock_minus" -> adjustApothSockets(-1);
+            case "apoth:sock_plus" -> adjustApothSockets(1);
+            case "apoth:sock_revert" -> revertApothSockets();
+            case "apoth:rarity_prev" -> stepApothRarity(-1);
+            case "apoth:rarity_next" -> stepApothRarity(1);
+            case "apoth:rarity_clear" -> clearApothRarity();
+            case "apoth:rarity_dropdown" -> openApothRarityDropdown();
+            case "apoth:add_affix" -> openApothAffixPickerForAdd();
+            case "apoth:max_all_rolls" -> maxAllApothAffixRolls();
+            case "apoth:add_gem" -> openApothGemPickerForAdd();
+            case "apoth:gem_item_pick" -> openApothGemPickerForGemItem();
+            case "apoth:gem_item_pur_prev" -> stepGemItemPurity(-1);
+            case "apoth:gem_item_pur_next" -> stepGemItemPurity(1);
+            case "apoth:gem_item_pur_max" -> maxGemItemPurity();
+            case "apoth:revert_all" -> revertAllApoth();
             default -> {
-                if (id.startsWith("group:")) {
+                if (id.startsWith("section:")) {
+                    EditorSection target = EditorSection.valueOf(id.substring("section:".length()));
+                    activeSection = (activeSection == target && target != EditorSection.ALL)
+                            ? EditorSection.ALL : target;
+                    editorScroll = 0;
+                    closeInlineBox(true);
+                    if (activeSection == EditorSection.ENCHANTS) enchantsCollapsed = false;
+                    else if (activeSection == EditorSection.APOTHEOSIS) apothCollapsed = false;
+                    else if (activeSection == EditorSection.SPELLS) spellsCollapsed = false;
+                    else if (activeSection == EditorSection.NBT) nbtCollapsed = false;
+                    rebuildEditorLines();
+                } else if (id.startsWith("apoth:sock_set:")) {
+                    setApothSockets(Integer.parseInt(id.substring("apoth:sock_set:".length())));
+                } else if (id.startsWith("group:")) {
                     AttributeCategory group = AttributeCategory.valueOf(id.substring(6));
                     if (!collapsedGroups.remove(group)) collapsedGroups.add(group);
                     rebuildEditorLines();
@@ -3704,6 +4672,16 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
             }
             return;
         }
+        if (kind == InlineTargetKind.APOTH_AFFIX) {
+            if (apothDraft == null || idx < 0 || idx >= apothDraft.profile.affixes.size()) return;
+            for (ApothAffixHitZone az : activeApothAffixZones) {
+                if (az.index != idx) continue;
+                openInlineBox(InlineTargetKind.APOTH_AFFIX, idx, az.valX, az.y + 21, az.valW, ROW_CONTROL_H,
+                        String.valueOf(ApotheosisRuleData.levelToPercent(apothDraft.profile.affixes.get(idx).level)));
+                return;
+            }
+            return;
+        }
         boolean expectNbt = kind == InlineTargetKind.NBT;
         for (RowHitZone z : activeRowZones) {
             if (z.isNbt != expectNbt || z.index != idx) continue;
@@ -3733,6 +4711,8 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                 editable.add(new Target(InlineTargetKind.ATTR, line.index(), i));
             } else if (line.type() == LineType.ENCHANT_ROW && enchantDraft != null && line.index() < enchantDraft.entries.size()) {
                 editable.add(new Target(InlineTargetKind.ENCHANT, line.index(), i));
+            } else if (line.type() == LineType.APOTH_AFFIX_ROW && apothDraft != null && line.index() < apothDraft.profile.affixes.size()) {
+                editable.add(new Target(InlineTargetKind.APOTH_AFFIX, line.index(), i));
             } else if (line.type() == LineType.NBT_ROW && nbtRows.get(line.index()).def.valueType() != NbtPropertyDef.ValueType.BOOLEAN) {
                 editable.add(new Target(InlineTargetKind.NBT, line.index(), i));
             }
@@ -3762,6 +4742,15 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
             if (!Double.isFinite(parsed)) return;
             int step = hasControlDown() ? 10 : hasShiftDown() ? 5 : 1;
             int next = EnchantmentRuleData.adjustLevel(parsed, dir * step);
+            inlineNumberBox.setValue(String.valueOf(next));
+            return;
+        }
+        if (inlineKind == InlineTargetKind.APOTH_AFFIX) {
+            if (apothDraft == null || inlineRowIndex < 0 || inlineRowIndex >= apothDraft.profile.affixes.size()) return;
+            double parsed = VaeDrawHelper.parseNumericExpression(inlineNumberBox.getValue(), Double.NaN);
+            if (!Double.isFinite(parsed)) return;
+            int step = hasShiftDown() ? 10 : 5;
+            int next = Math.max(0, Math.min(100, (int) Math.round(parsed) + dir * step));
             inlineNumberBox.setValue(String.valueOf(next));
             return;
         }
@@ -3810,6 +4799,22 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
                         }
                     } else {
                         ClientRuleState.showToast("等级格式无效（需输入 1~255 整数）");
+                    }
+                }
+            } else if (inlineKind == InlineTargetKind.APOTH_AFFIX) {
+                if (apothDraft != null && inlineRowIndex >= 0 && inlineRowIndex < apothDraft.profile.affixes.size()) {
+                    AffixEntry entry = apothDraft.profile.affixes.get(inlineRowIndex);
+                    double parsed = VaeDrawHelper.parseNumericExpression(txt.replace("%", ""), Double.NaN);
+                    if (Double.isFinite(parsed)) {
+                        int nextPct = Math.max(0, Math.min(100, (int) Math.round(parsed)));
+                        float nextLv = ApotheosisRuleData.percentToLevel(nextPct);
+                        if (Math.abs(nextLv - entry.level) > 0.0005f) {
+                            pushDraftUndo();
+                            entry.level = nextLv;
+                            updateDraft();
+                        }
+                    } else {
+                        ClientRuleState.showToast("品质格式无效（需输入 0~100 整数）");
                     }
                 }
             } else if (inlineKind == InlineTargetKind.ATTR && inlineRowIndex >= 0 && inlineRowIndex < attrRows.size()) {
@@ -3868,6 +4873,8 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
             activeRowZones.clear();
             activeEnchantZones.clear();
             activeSpellZones.clear();
+            activeApothAffixZones.clear();
+            activeApothGemZones.clear();
         })) return true;
         if (analysis.mouseDragged(my)) return true;
         if (draggingRowIndex >= 0 && draggingRowIndex < attrRows.size()) {
@@ -3876,6 +4883,10 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         }
         if (draggingNbtIndex >= 0 && draggingNbtIndex < nbtRows.size()) {
             updateNbtFromSlider(nbtRows.get(draggingNbtIndex), mx, draggingSliderX, draggingSliderW);
+            return true;
+        }
+        if (draggingApothAffixIndex >= 0 && apothDraft != null && draggingApothAffixIndex < apothDraft.profile.affixes.size()) {
+            updateApothAffixFromSlider(apothDraft.profile.affixes.get(draggingApothAffixIndex), mx, draggingSliderX, draggingSliderW);
             return true;
         }
         return super.mouseDraggedScaled(mx, my, button, dx, dy);
@@ -3892,6 +4903,7 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         analysis.mouseReleased();
         draggingRowIndex = -1;
         draggingNbtIndex = -1;
+        draggingApothAffixIndex = -1;
         return super.mouseReleasedScaled(mx, my, button);
     }
 
@@ -3911,6 +4923,452 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
         nr.numValue = nr.def.valueType() == NbtPropertyDef.ValueType.INT ? Math.round(val) : Math.round(val * 10.0) / 10.0;
         nr.modified = Math.abs(nr.numValue - nr.origNum) > 0.0001;
         updateDraft();
+    }
+
+    // ==================== Apotheosis Interaction Handlers ====================
+
+    private ItemStack apothSocketProbe(ApotheosisRuleData profile) {
+        ItemStack probe = instanceMode ? selectedStack : new ItemStack(selectedStack.getItem());
+        if (instanceMode && ApotheosisRuleData.countProfileDiffs(apothDraft.origProfile, profile) > 0) {
+            probe = probe.copy();
+            ApotheosisBridge.writeProfile(probe, profile);
+        }
+        return probe;
+    }
+
+    private int findApothBaseWithCapacity(ApotheosisRuleData profile, int startingBase) {
+        if (profile.gems.isEmpty()) return startingBase;
+        ItemStack probe = apothSocketProbe(profile);
+        return ApotheosisRuleData.findBaseWithCapacity(startingBase, profile.gems.size(),
+                base -> ApotheosisBridge.previewEffectiveSockets(probe, base));
+    }
+
+    private void refreshApothSocketCapacity() {
+        if (apothDraft == null || apothDraft.gemItem) return;
+        String key = apothDraft.sockets + ":" + apothDraft.profile.signature();
+        if (key.equals(apothDraft.capacityKey)) return;
+        apothDraft.capacityKey = key;
+        apothDraft.effectiveSockets = ApotheosisBridge.previewEffectiveSockets(apothSocketProbe(apothDraft.profile), apothDraft.sockets);
+    }
+
+    private void adjustApothSockets(int delta) {
+        if (apothDraft == null || apothDraft.gemItem) return;
+        setApothSockets(apothDraft.sockets + delta);
+    }
+
+    private void setApothSockets(int target) {
+        if (apothDraft == null || apothDraft.gemItem) return;
+        int clamped = ApotheosisRuleData.clampSockets(target);
+        if (clamped == apothDraft.sockets && (instanceMode || apothDraft.hasExplicitSet(clamped))) return;
+        if (instanceMode && !apothDraft.profile.gems.isEmpty()
+                && ApotheosisBridge.previewEffectiveSockets(apothSocketProbe(apothDraft.profile), clamped)
+                < apothDraft.profile.gems.size()) {
+            ClientRuleState.showToast("所选孔位无法容纳已镶嵌的宝石");
+            return;
+        }
+        pushDraftUndo();
+        apothDraft.setSocketTarget(clamped, instanceMode);
+        updateDraft();
+    }
+
+    private void revertApothSockets() {
+        if (apothDraft == null || apothDraft.gemItem) return;
+        int target = instanceMode ? findApothBaseWithCapacity(apothDraft.profile, apothDraft.origSockets)
+                : apothDraft.origSockets;
+        if (target < 0) return;
+        if (target == apothDraft.sockets && !apothDraft.socketsModified) return;
+        pushDraftUndo();
+        apothDraft.sockets = target;
+        apothDraft.socketsModified = false;
+        apothDraft.savedSocketRule = null;
+        updateDraft();
+        ClientRuleState.showToast("已还原插槽数");
+    }
+
+    private void stepApothRarity(int delta) {
+        if (!instanceMode || apothDraft == null || apothDraft.gemItem) return;
+        List<RarityInfo> all = ApotheosisBridge.getAllRarities();
+        if (all.isEmpty()) return;
+        int cur = findRarityIndex(all, apothDraft.profile.rarityId);
+        int nextIdx = cur < 0 ? (delta > 0 ? 0 : all.size() - 1) : Math.max(0, Math.min(all.size() - 1, cur + delta));
+        String nextId = all.get(nextIdx).id();
+        if (nextId.equalsIgnoreCase(apothDraft.profile.rarityId)) return;
+        pushDraftUndo();
+        apothDraft.profile.rarityId = nextId;
+        updateDraft();
+    }
+
+    private void clearApothRarity() {
+        if (!instanceMode || apothDraft == null || apothDraft.gemItem || apothDraft.profile.rarityId.isEmpty()) return;
+        pushDraftUndo();
+        apothDraft.profile.rarityId = "";
+        updateDraft();
+        ClientRuleState.showToast("已清除稀有度");
+    }
+
+    private void openApothRarityDropdown() {
+        if (!instanceMode || apothDraft == null || apothRarityBtnRect == null) return;
+        List<RarityInfo> list = apothDraft.gemItem
+                ? ApotheosisBridge.getSupportedRaritiesForGem(apothDraft.profile.gemItemId)
+                : ApotheosisBridge.getAllRarities();
+        List<SearchableDropdownOverlay.Option> opts = new ArrayList<>();
+        if (!apothDraft.gemItem) {
+            opts.add(new SearchableDropdownOverlay.Option("", "无稀有度", "", "", VaeTheme.TEXT_MUTED, "无 清除 clear none"));
+        }
+        for (RarityInfo r : list) {
+            opts.add(new SearchableDropdownOverlay.Option(r.id(), r.displayName(), "", "", r.argb(), r.id() + " " + r.displayName()));
+        }
+        dropdown.open(apothRarityBtnRect.x(), apothRarityBtnRect.y(), apothRarityBtnRect.w(), apothRarityBtnRect.h(),
+                vWidth, vHeight, false, "", opts, List.of(), "", apothDraft.profile.rarityId, picked -> {
+                    if (apothDraft == null) return;
+                    if (ApotheosisRuleData.normalizeKey(picked).equals(ApotheosisRuleData.normalizeKey(apothDraft.profile.rarityId))) return;
+                    pushDraftUndo();
+                    apothDraft.profile.rarityId = picked;
+                    updateDraft();
+                });
+    }
+
+    private void openApothAffixPickerForAdd() {
+        if (!instanceMode || apothDraft == null || apothDraft.gemItem) return;
+        closeInlineBox(true);
+        Set<String> existing = new LinkedHashSet<>();
+        for (AffixEntry e : apothDraft.profile.affixes) {
+            if (e.affixId != null) existing.add(e.affixId.toLowerCase(Locale.ROOT));
+        }
+        minecraft.setScreen(new ApotheosisAffixPickerModal(this, selectedStack, apothDraft.profile.rarityId,
+                existing, true, 100, this::addDraftApothAffix, this::removeSessionAddedApothAffix));
+    }
+
+    private void addDraftApothAffix(AffixInfo info, float level) {
+        if (!instanceMode || apothDraft == null || apothDraft.gemItem || info == null) return;
+        pushDraftUndo();
+        float lv = ApotheosisRuleData.clampLevel(level);
+        boolean updated = false;
+        for (AffixEntry e : apothDraft.profile.affixes) {
+            if (e.affixId.equalsIgnoreCase(info.id())) {
+                e.level = lv;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) {
+            apothDraft.profile.affixes.add(new AffixEntry(info.id(), lv));
+        }
+        maybeUpgradeRarityForAffix(info.id());
+        apothCollapsed = false;
+        updateDraft();
+    }
+
+    private void removeSessionAddedApothAffix(String affixId) {
+        if (!instanceMode || apothDraft == null || apothDraft.gemItem || affixId == null) return;
+        for (int i = 0; i < apothDraft.profile.affixes.size(); i++) {
+            if (affixId.equalsIgnoreCase(apothDraft.profile.affixes.get(i).affixId)) {
+                pushDraftUndo();
+                apothDraft.profile.affixes.remove(i);
+                updateDraft();
+                return;
+            }
+        }
+    }
+
+    private void replaceDraftApothAffix(int index, AffixInfo info, float level) {
+        if (!instanceMode || apothDraft == null || apothDraft.gemItem || info == null
+                || index < 0 || index >= apothDraft.profile.affixes.size()) return;
+        pushDraftUndo();
+        apothDraft.profile.affixes.set(index, new AffixEntry(info.id(), ApotheosisRuleData.clampLevel(level)));
+        maybeUpgradeRarityForAffix(info.id());
+        updateDraft();
+    }
+
+    private void maybeUpgradeRarityForAffix(String affixId) {
+        if (apothDraft == null || apothDraft.gemItem) return;
+        if (apothDraft.profile.rarityId.isEmpty()
+                || !ApotheosisBridge.isAffixActiveAtRarity(selectedStack, apothDraft.profile.rarityId, affixId)) {
+            String minReq = ApotheosisBridge.findMinSupportedRarityForAffix(selectedStack, affixId);
+            if (minReq != null && !minReq.equalsIgnoreCase(apothDraft.profile.rarityId)) {
+                apothDraft.profile.rarityId = minReq;
+                ClientRuleState.showToast("已自动将装备稀有度提升至「" + ApotheosisBridge.getRarityDisplayName(minReq) + "」以使词条生效");
+            }
+        }
+    }
+
+    private void maxAllApothAffixRolls() {
+        if (!instanceMode || apothDraft == null || apothDraft.gemItem || apothDraft.profile.affixes.isEmpty()) return;
+        boolean changed = false;
+        for (AffixEntry e : apothDraft.profile.affixes) {
+            if (ApotheosisRuleData.levelToPercent(e.level) < 100) {
+                changed = true;
+                break;
+            }
+        }
+        if (!changed) return;
+        pushDraftUndo();
+        for (AffixEntry e : apothDraft.profile.affixes) {
+            e.level = 1.0f;
+        }
+        updateDraft();
+        ClientRuleState.showToast("已将全部神化词条品质拉满至 100%");
+    }
+
+    private void openApothGemPickerForAdd() {
+        if (!instanceMode || apothDraft == null || apothDraft.gemItem) return;
+        if (apothDraft.profile.gems.size() >= ApotheosisRuleData.MAX_SOCKETS) {
+            ClientRuleState.showToast("最多可镶嵌 " + ApotheosisRuleData.MAX_SOCKETS + " 颗宝石");
+            return;
+        }
+        closeInlineBox(true);
+        Set<String> uniqueInstalled = collectInstalledUniqueGemIds(-1);
+        minecraft.setScreen(new ApotheosisGemPickerModal(this, selectedStack, true, true,
+                uniqueInstalled, null, this::addDraftApothGem));
+    }
+
+    private void openApothGemPickerForGemItem() {
+        if (!instanceMode || apothDraft == null || !apothDraft.gemItem) return;
+        closeInlineBox(true);
+        minecraft.setScreen(new ApotheosisGemPickerModal(this, selectedStack, false, false,
+                Set.of(), apothDraft.profile.rarityId, (gemInfo, rarityId) -> {
+            if (apothDraft == null) return false;
+            pushDraftUndo();
+            apothDraft.profile.gemItemId = gemInfo.id();
+            apothDraft.profile.rarityId = ApotheosisBridge.clampGemRarityId(gemInfo.id(), rarityId);
+            updateDraft();
+            ClientRuleState.showToast("已更换为「" + ApotheosisBridge.getGemDisplayName(gemInfo.id(), apothDraft.profile.rarityId) + "」");
+            return true;
+        }));
+    }
+
+    private boolean addDraftApothGem(GemInfo info, String rarityId) {
+        if (!instanceMode || apothDraft == null || apothDraft.gemItem || info == null) return false;
+        if (apothDraft.profile.gems.size() >= ApotheosisRuleData.MAX_SOCKETS) {
+            ClientRuleState.showToast("最多可镶嵌 " + ApotheosisRuleData.MAX_SOCKETS + " 颗宝石");
+            return false;
+        }
+        String clampedRarity = ApotheosisBridge.clampGemRarityId(info.id(), rarityId);
+        ApotheosisRuleData candidate = apothDraft.profile.copy();
+        candidate.gems.add(new GemSlotEntry(info.id(), clampedRarity, null));
+        int base = findApothBaseWithCapacity(candidate, apothDraft.sockets);
+        if (base < 0) {
+            ClientRuleState.showToast("没有足够的有效孔位");
+            return false;
+        }
+        pushDraftUndo();
+        apothDraft.profile = candidate;
+        boolean expanded = false;
+        if (base != apothDraft.sockets) {
+            apothDraft.sockets = base;
+            apothDraft.socketsModified = true;
+            apothDraft.savedSocketRule = null;
+            expanded = true;
+        }
+        apothCollapsed = false;
+        updateDraft();
+        ClientRuleState.showToast("已镶嵌「" + ApotheosisBridge.getGemDisplayName(info.id(), clampedRarity) + "」"
+                + (expanded ? "（已自动扩充至 " + apothDraft.sockets + " 孔）" : ""));
+        return true;
+    }
+
+    private boolean replaceDraftApothGem(int index, GemInfo info, String rarityId) {
+        if (!instanceMode || apothDraft == null || apothDraft.gemItem || info == null
+                || index < 0 || index >= apothDraft.profile.gems.size()) return false;
+        pushDraftUndo();
+        String clampedRarity = ApotheosisBridge.clampGemRarityId(info.id(), rarityId);
+        apothDraft.profile.gems.set(index, new GemSlotEntry(info.id(), clampedRarity, null));
+        updateDraft();
+        return true;
+    }
+
+    private Set<String> collectInstalledUniqueGemIds(int ignoreIndex) {
+        Set<String> ids = new LinkedHashSet<>();
+        if (apothDraft == null) return ids;
+        for (int i = 0; i < apothDraft.profile.gems.size(); i++) {
+            if (i == ignoreIndex) continue;
+            GemSlotEntry g = apothDraft.profile.gems.get(i);
+            if (g != null && g.gemId != null && !g.gemId.isBlank() && ApotheosisBridge.isGemUnique(g.gemId)) {
+                ids.add(g.gemId.toLowerCase(Locale.ROOT));
+            }
+        }
+        return ids;
+    }
+
+    private void stepGemItemPurity(int delta) {
+        if (!instanceMode || apothDraft == null || !apothDraft.gemItem) return;
+        List<RarityInfo> allowed = ApotheosisBridge.getSupportedRaritiesForGem(apothDraft.profile.gemItemId);
+        if (allowed.isEmpty()) return;
+        int cur = findRarityIndex(allowed, apothDraft.profile.rarityId);
+        int next = cur < 0 ? (delta > 0 ? allowed.size() - 1 : 0) : Math.max(0, Math.min(allowed.size() - 1, cur + delta));
+        String nextId = allowed.get(next).id();
+        if (nextId.equalsIgnoreCase(apothDraft.profile.rarityId)) return;
+        pushDraftUndo();
+        apothDraft.profile.rarityId = nextId;
+        updateDraft();
+    }
+
+    private void maxGemItemPurity() {
+        if (!instanceMode || apothDraft == null || !apothDraft.gemItem) return;
+        List<RarityInfo> allowed = ApotheosisBridge.getSupportedRaritiesForGem(apothDraft.profile.gemItemId);
+        if (allowed.isEmpty()) return;
+        String maxId = allowed.get(allowed.size() - 1).id();
+        if (maxId.equalsIgnoreCase(apothDraft.profile.rarityId)) return;
+        pushDraftUndo();
+        apothDraft.profile.rarityId = maxId;
+        updateDraft();
+        ClientRuleState.showToast("已提升至最高纯度「" + ApotheosisBridge.getRarityDisplayName(maxId) + "」");
+    }
+
+    private void revertAllApoth() {
+        if (apothDraft == null) return;
+        if (apothDraft.countDiffs(instanceMode, loadedApothSig) == 0) return;
+        pushDraftUndo();
+        apothDraft.sockets = apothDraft.origSockets;
+        apothDraft.socketsModified = false;
+        apothDraft.savedSocketRule = null;
+        if (instanceMode) {
+            apothDraft.profile = apothDraft.origProfile.copy();
+        }
+        updateDraft();
+        ClientRuleState.showToast("已还原全部神化改动");
+    }
+
+    private boolean dispatchApothAffixClick(ApothAffixHitZone z, double mx, double my) {
+        if (!instanceMode || apothDraft == null || z.index < 0 || z.index >= apothDraft.profile.affixes.size()) return false;
+        AffixEntry entry = apothDraft.profile.affixes.get(z.index);
+        int cy = z.y + 21;
+        int step = hasShiftDown() ? 10 : 5;
+
+        if (VaeDrawHelper.hit(mx, my, z.delX, cy, z.delW, ROW_CONTROL_H)) {
+            pushDraftUndo();
+            apothDraft.profile.affixes.remove(z.index);
+            updateDraft();
+            return true;
+        }
+        if (VaeDrawHelper.hit(mx, my, z.replaceX, cy, z.replaceW, ROW_CONTROL_H)) {
+            Set<String> others = new LinkedHashSet<>();
+            for (int i = 0; i < apothDraft.profile.affixes.size(); i++) {
+                if (i != z.index && apothDraft.profile.affixes.get(i).affixId != null) {
+                    others.add(apothDraft.profile.affixes.get(i).affixId.toLowerCase(Locale.ROOT));
+                }
+            }
+            final int replaceIdx = z.index;
+            int curPct = ApotheosisRuleData.levelToPercent(entry.level);
+            minecraft.setScreen(new ApotheosisAffixPickerModal(this, selectedStack, apothDraft.profile.rarityId,
+                    others, false, curPct, (info, lv) -> replaceDraftApothAffix(replaceIdx, info, lv), null));
+            return true;
+        }
+        if (VaeDrawHelper.hit(mx, my, z.valX, cy, z.valW, ROW_CONTROL_H)) {
+            openInlineBox(InlineTargetKind.APOTH_AFFIX, z.index, z.valX, cy, z.valW, ROW_CONTROL_H,
+                    String.valueOf(ApotheosisRuleData.levelToPercent(entry.level)));
+            return true;
+        }
+        if (VaeDrawHelper.hit(mx, my, z.minusX, cy, STEPPER_W, ROW_CONTROL_H)) {
+            int nextPct = Math.max(0, ApotheosisRuleData.levelToPercent(entry.level) - step);
+            if (nextPct != ApotheosisRuleData.levelToPercent(entry.level)) {
+                pushDraftUndo();
+                entry.level = ApotheosisRuleData.percentToLevel(nextPct);
+                updateDraft();
+            }
+            return true;
+        }
+        if (VaeDrawHelper.hit(mx, my, z.plusX, cy, STEPPER_W, ROW_CONTROL_H)) {
+            int nextPct = Math.min(100, ApotheosisRuleData.levelToPercent(entry.level) + step);
+            if (nextPct != ApotheosisRuleData.levelToPercent(entry.level)) {
+                pushDraftUndo();
+                entry.level = ApotheosisRuleData.percentToLevel(nextPct);
+                updateDraft();
+            }
+            return true;
+        }
+        if (z.slW >= 24 && VaeDrawHelper.hit(mx, my, z.slX, cy, z.slW, ROW_CONTROL_H)) {
+            pushDraftUndo();
+            draggingApothAffixIndex = z.index;
+            draggingSliderX = z.slX;
+            draggingSliderW = z.slW;
+            updateApothAffixFromSlider(entry, mx, z.slX, z.slW);
+            return true;
+        }
+        return false;
+    }
+
+    private boolean dispatchApothAffixRightClick(ApothAffixHitZone z, double mx, double my) {
+        if (!instanceMode || apothDraft == null || z.index < 0 || z.index >= apothDraft.profile.affixes.size()) return false;
+        int cy = z.y + 21;
+        if (!VaeDrawHelper.hit(mx, my, z.valX, cy, z.valW, ROW_CONTROL_H)) return false;
+        AffixEntry entry = apothDraft.profile.affixes.get(z.index);
+        int curPct = ApotheosisRuleData.levelToPercent(entry.level);
+        if (curPct != 100) {
+            pushDraftUndo();
+            entry.level = 1.0f;
+            updateDraft();
+            ClientRuleState.showToast("已将词条品质拉满至 100%");
+        }
+        return true;
+    }
+
+    private void updateApothAffixFromSlider(AffixEntry entry, double mx, int slX, int slW) {
+        double ratio = Math.max(0.0, Math.min(1.0, (mx - slX) / Math.max(1.0, slW)));
+        int pct = (int) Math.round(ratio * 100.0);
+        if (pct >= 98) pct = 100; // Gentle snap to 100% max roll
+        else if (pct <= 2) pct = 0;
+        entry.level = ApotheosisRuleData.percentToLevel(pct);
+        updateDraft();
+    }
+
+    private boolean dispatchApothGemClick(ApothGemHitZone z, double mx, double my) {
+        if (!instanceMode || apothDraft == null || z.index < 0 || z.index >= apothDraft.profile.gems.size()) return false;
+        GemSlotEntry entry = apothDraft.profile.gems.get(z.index);
+        int cy = z.y + 10;
+
+        if (VaeDrawHelper.hit(mx, my, z.delX, cy, z.delW, ROW_CONTROL_H)) {
+            pushDraftUndo();
+            apothDraft.profile.gems.remove(z.index);
+            updateDraft();
+            return true;
+        }
+        if (VaeDrawHelper.hit(mx, my, z.replaceX, cy, z.replaceW, ROW_CONTROL_H)) {
+            final int replaceIdx = z.index;
+            Set<String> uniques = collectInstalledUniqueGemIds(z.index);
+            minecraft.setScreen(new ApotheosisGemPickerModal(this, selectedStack, true, false,
+                    uniques, entry.rarityId, (info, rarityId) -> replaceDraftApothGem(replaceIdx, info, rarityId)));
+            return true;
+        }
+        List<RarityInfo> allowed = ApotheosisBridge.getSupportedRaritiesForGem(entry.gemId);
+        int curIdx = findRarityIndex(allowed, entry.rarityId);
+        if (VaeDrawHelper.hit(mx, my, z.prevX, cy, STEPPER_W, ROW_CONTROL_H) && curIdx > 0) {
+            pushDraftUndo();
+            entry.rarityId = allowed.get(curIdx - 1).id();
+            updateDraft();
+            return true;
+        }
+        if ((VaeDrawHelper.hit(mx, my, z.nextX, cy, STEPPER_W, ROW_CONTROL_H)
+                || VaeDrawHelper.hit(mx, my, z.purX, cy, z.purW, ROW_CONTROL_H))
+                && !allowed.isEmpty()) {
+            int nextIdx = curIdx < 0 ? allowed.size() - 1
+                    : (curIdx < allowed.size() - 1 ? curIdx + 1 : 0);
+            if (VaeDrawHelper.hit(mx, my, z.nextX, cy, STEPPER_W, ROW_CONTROL_H) && curIdx >= allowed.size() - 1) {
+                return true;
+            }
+            pushDraftUndo();
+            entry.rarityId = allowed.get(nextIdx).id();
+            updateDraft();
+            return true;
+        }
+        return false;
+    }
+
+    private boolean dispatchApothGemRightClick(ApothGemHitZone z, double mx, double my) {
+        if (!instanceMode || apothDraft == null || z.index < 0 || z.index >= apothDraft.profile.gems.size()) return false;
+        int cy = z.y + 10;
+        if (!VaeDrawHelper.hit(mx, my, z.purX, cy, z.purW, ROW_CONTROL_H)) return false;
+        GemSlotEntry entry = apothDraft.profile.gems.get(z.index);
+        List<RarityInfo> allowed = ApotheosisBridge.getSupportedRaritiesForGem(entry.gemId);
+        if (allowed.isEmpty()) return false;
+        String maxId = allowed.get(allowed.size() - 1).id();
+        if (!maxId.equalsIgnoreCase(entry.rarityId)) {
+            pushDraftUndo();
+            entry.rarityId = maxId;
+            updateDraft();
+            ClientRuleState.showToast("已将宝石纯度升至最高「" + ApotheosisBridge.getRarityDisplayName(maxId) + "」");
+        }
+        return true;
     }
 
     @Override
@@ -3941,6 +5399,8 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
             activeRowZones.clear();
             activeEnchantZones.clear();
             activeSpellZones.clear();
+            activeApothAffixZones.clear();
+            activeApothGemZones.clear();
             headerButtons.clear();
             return true;
         }
@@ -4317,11 +5777,16 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
 
     private enum EditorNarrowView { EDITOR, LIBRARY, INSPECTOR }
 
-    private enum InlineTargetKind { NONE, ATTR, ENCHANT, NBT }
+    private enum EditorSection { ALL, ATTRS, ENCHANTS, APOTHEOSIS, SPELLS, NBT }
+
+    private enum InlineTargetKind { NONE, ATTR, ENCHANT, APOTH_AFFIX, NBT }
 
     private enum LineType {
         ATTR_GROUP, ATTR_ROW,
-        ENCHANT_HEADER, ENCHANT_EMPTY, ENCHANT_ROW,
+        ENCHANT_HEADER, ENCHANT_EMPTY, ENCHANT_INSTANCE_HINT, ENCHANT_ROW,
+        APOTH_HEADER, APOTH_GEM_ITEM_PANEL, APOTH_SOCKET_BAR, APOTH_INSTANCE_HINT, APOTH_RARITY_BAR,
+        APOTH_AFFIX_SUBHEADER, APOTH_AFFIX_EMPTY, APOTH_AFFIX_ROW,
+        APOTH_GEM_SUBHEADER, APOTH_GEM_EMPTY, APOTH_GEM_ROW,
         SPELL_HEADER, SPELL_CONTROLS, SPELL_ROW, SPELL_EMPTY,
         NBT_GROUP, NBT_ROW
     }
@@ -4344,6 +5809,16 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
 
     private record SpellRowHitZone(int index, int x, int y, int w, int h,
                                    int minusX, int plusX,
+                                   int replaceX, int replaceW, int delX, int delW) {
+    }
+
+    private record ApothAffixHitZone(int index, int x, int y, int w, int h,
+                                     int slX, int slW, int minusX, int valX, int valW, int plusX,
+                                     int replaceX, int replaceW, int delX, int delW) {
+    }
+
+    private record ApothGemHitZone(int index, int x, int y, int w, int h,
+                                   int prevX, int purX, int purW, int nextX,
                                    int replaceX, int replaceW, int delX, int delW) {
     }
 
@@ -4370,18 +5845,133 @@ public class MainWorkbenchScreen extends ScaledVaeScreen implements BatchStudioP
     private record RowState(double value, AttributeOperationMode operation, boolean modified, boolean flag) {}
 
     private record DraftSnapshot(List<EditableAttrRow> attrs, List<EditableNbtRow> nbts,
-                                 @Nullable EditableSpellDraft spells, @Nullable EditableEnchantDraft enchants) {}
+                                 @Nullable EditableSpellDraft spells, @Nullable EditableEnchantDraft enchants,
+                                 @Nullable EditableApothDraft apoth) {}
 
     private record EditorLine(LineType type, @Nullable AttributeCategory group, int index, int count) {
         int height() {
             return switch (type) {
-                case ATTR_GROUP, NBT_GROUP -> 22;
-                case ENCHANT_HEADER, SPELL_HEADER -> 24;
-                case SPELL_CONTROLS -> 26;
+                case ATTR_GROUP, NBT_GROUP, APOTH_AFFIX_SUBHEADER, APOTH_GEM_SUBHEADER -> 22;
+                case ENCHANT_HEADER, APOTH_HEADER, SPELL_HEADER -> 24;
+                case SPELL_CONTROLS, APOTH_SOCKET_BAR, APOTH_RARITY_BAR, APOTH_AFFIX_EMPTY, APOTH_GEM_EMPTY -> 26;
                 case ENCHANT_EMPTY, SPELL_EMPTY -> 28;
+                case ENCHANT_INSTANCE_HINT, APOTH_INSTANCE_HINT -> 34;
                 case ENCHANT_ROW, SPELL_ROW -> 36;
+                case APOTH_GEM_ROW -> 38;
+                case APOTH_AFFIX_ROW -> 44;
                 case ATTR_ROW, NBT_ROW -> EDITOR_ROW;
+                case APOTH_GEM_ITEM_PANEL -> 56;
             };
+        }
+    }
+
+    static class EditableApothDraft {
+        boolean gemItem;
+        String lootCategoryName = "";
+        int origSockets;
+        int sockets;
+
+        int origEffectiveSockets;
+        int effectiveSockets;
+        String capacityKey = "";
+        boolean socketsModified;
+        @Nullable NbtPropertyRule savedSocketRule;
+        ApotheosisRuleData origProfile = new ApotheosisRuleData();
+        ApotheosisRuleData profile = new ApotheosisRuleData();
+
+        static EditableApothDraft fromState(EquipmentState state, @Nullable NbtPropertyRule savedSocketRule) {
+            EditableApothDraft d = new EditableApothDraft();
+            d.gemItem = state.gemItem();
+            d.lootCategoryName = state.lootCategoryName();
+            d.origSockets = state.baseSockets();
+
+            d.origEffectiveSockets = state.effectiveSockets();
+            d.effectiveSockets = d.origEffectiveSockets;
+            d.origProfile = state.profile().copy();
+            d.profile = state.profile().copy();
+            if (savedSocketRule != null && !d.gemItem) {
+                d.savedSocketRule = savedSocketRule.copy();
+                d.socketsModified = true;
+                double computed = switch (savedSocketRule.mode) {
+                    case "ADD" -> d.origSockets + savedSocketRule.numericValue;
+                    case "SCALE" -> d.origSockets * savedSocketRule.numericValue;
+                    default -> savedSocketRule.numericValue;
+                };
+                d.sockets = ApotheosisRuleData.clampSockets((int) Math.round(computed));
+            } else {
+                d.sockets = d.origSockets;
+                d.socketsModified = false;
+            }
+            return d;
+        }
+
+        boolean hasProfileDiff() {
+            return ApotheosisRuleData.countProfileDiffs(origProfile, profile) > 0;
+        }
+
+        // In global mode socketsModified is explicit rule intent, independent of the probe value.
+        void setSocketTarget(int value, boolean instanceMode) {
+            sockets = value;
+            socketsModified = !instanceMode || value != origSockets;
+            savedSocketRule = null;
+        }
+
+        boolean hasExplicitSet(int value) {
+            return socketsModified && (savedSocketRule == null
+                    || ("SET".equals(savedSocketRule.mode) && savedSocketRule.numericValue == value));
+        }
+
+        boolean shouldEmitSocketsRule(boolean instanceMode) {
+            if (gemItem) return false;
+            return instanceMode ? (sockets != origSockets) : (socketsModified || sockets != origSockets);
+        }
+
+        NbtPropertyRule toSocketsRule(boolean instanceMode) {
+            if (!instanceMode && savedSocketRule != null) {
+                return savedSocketRule.copy();
+            }
+            return NbtPropertyRule.setNumber(ApotheosisCompatAdapter.ADAPTER_ID, ApotheosisCompatAdapter.PROP_SOCKETS, sockets);
+        }
+
+        NbtPropertyRule toProfileRule() {
+            return NbtPropertyRule.setString(ApotheosisCompatAdapter.ADAPTER_ID, ApotheosisCompatAdapter.PROP_PROFILE, profile.toJson());
+        }
+
+        String signature(boolean instanceMode) {
+            StringBuilder sb = new StringBuilder();
+            sb.append(gemItem ? "G" : "E").append('|').append(sockets).append('|').append(socketsModified);
+            if (!instanceMode && savedSocketRule != null && !"SET".equals(savedSocketRule.mode)) {
+                sb.append('|').append(savedSocketRule.mode).append(':').append(savedSocketRule.numericValue);
+            }
+            if (instanceMode) {
+                sb.append('|').append(profile.signature());
+            }
+            return sb.toString();
+        }
+
+        int countDiffs(boolean instanceMode, String loadedSig) {
+            if (Objects.equals(loadedSig, signature(instanceMode))) return 0;
+            int diffs = 0;
+            if (!gemItem && (sockets != origSockets || (!instanceMode && socketsModified))) diffs++;
+            if (instanceMode) diffs += ApotheosisRuleData.countProfileDiffs(origProfile, profile);
+            return Math.max(1, diffs);
+        }
+
+        EditableApothDraft copy() {
+            EditableApothDraft c = new EditableApothDraft();
+            c.gemItem = gemItem;
+            c.lootCategoryName = lootCategoryName;
+            c.origSockets = origSockets;
+            c.sockets = sockets;
+
+            c.origEffectiveSockets = origEffectiveSockets;
+            c.effectiveSockets = effectiveSockets;
+            c.capacityKey = capacityKey;
+            c.socketsModified = socketsModified;
+            c.savedSocketRule = savedSocketRule != null ? savedSocketRule.copy() : null;
+            c.origProfile = origProfile.copy();
+            c.profile = profile.copy();
+            return c;
         }
     }
 

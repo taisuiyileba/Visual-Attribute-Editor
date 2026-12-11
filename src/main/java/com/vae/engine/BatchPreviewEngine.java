@@ -2,6 +2,9 @@ package com.vae.engine;
 
 import com.vae.compat.CompatManager;
 import com.vae.compat.INbtCompatAdapter;
+import com.vae.compat.apotheosis.ApotheosisBridge;
+import com.vae.compat.apotheosis.ApotheosisCompatAdapter;
+import com.vae.compat.apotheosis.ApotheosisRuleData;
 import com.vae.compat.irons.IronsSpellbooksBridge;
 import com.vae.compat.irons.IronsSpellbooksCompatAdapter;
 import com.vae.compat.irons.SpellBindingRuleData;
@@ -96,6 +99,22 @@ public final class BatchPreviewEngine {
                     case SpellBindingRuleData.MODE_REPLACE_SPELL -> "替换法术 → " + spellName + " Lv." + data.level;
                     default -> "设定绑定法术 (" + (data.spells != null ? data.spells.size() : 0) + "条)";
                 };
+            }
+            if (ApotheosisCompatAdapter.ADAPTER_ID.equals(first.adapterId)
+                    && ApotheosisCompatAdapter.PROP_SOCKETS.equals(first.nbtPropertyKey)) {
+                if (ApotheosisBridge.isGemItem(stack) || !ApotheosisBridge.supportsAffixEquipment(stack)) {
+                    return "此物品不支持神化插槽（将被跳过）";
+                }
+                int before = ApotheosisBridge.readBaseSockets(stack);
+                int installed = ApotheosisBridge.readInstalledGemCount(stack);
+                boolean isAdd = "ADD".equalsIgnoreCase(first.stringValue);
+                boolean isScale = first.type == BatchAction.ActionType.SCALE_NBT_PROPERTY;
+                double raw = isScale ? before * first.value : (isAdd ? before + first.value : first.value);
+                int after = ApotheosisRuleData.clampSockets((int) Math.round(raw));
+                if (ApotheosisBridge.previewEffectiveSockets(stack, after) < installed) {
+                    return "已镶嵌 " + installed + " 颗宝石，无法缩减（将被跳过）";
+                }
+                return "宝石插槽: " + before + " → " + after + " 孔";
             }
             if (def != null && def.valueType() == com.vae.compat.NbtPropertyDef.ValueType.BOOLEAN) {
                 boolean beforeBool = adapter.readBoolean(stack, first.nbtPropertyKey);

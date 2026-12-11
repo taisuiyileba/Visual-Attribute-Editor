@@ -1,6 +1,9 @@
 package com.vae.client.ui;
 
 import com.vae.client.ClientRuleState;
+import com.vae.compat.apotheosis.ApotheosisBridge;
+import com.vae.compat.apotheosis.ApotheosisCompatAdapter;
+import com.vae.compat.apotheosis.ApotheosisRuleData;
 import com.vae.compat.enchantment.EnchantmentBridge;
 import com.vae.compat.enchantment.EnchantmentCompatAdapter;
 import com.vae.compat.enchantment.EnchantmentRuleData;
@@ -652,6 +655,14 @@ final class RuleLedgerPanel {
                     && IronsSpellbooksCompatAdapter.PROP_SPELL_BINDINGS.equals(a.nbtPropertyKey)) {
                 return formatSpellRuleSummary(a.stringValue);
             }
+            if (ApotheosisCompatAdapter.ADAPTER_ID.equals(a.adapterId)
+                    && ApotheosisCompatAdapter.PROP_SOCKETS.equals(a.nbtPropertyKey)) {
+                int v = (int) Math.round(a.value);
+                if ("ADD".equalsIgnoreCase(a.stringValue)) {
+                    return "「神化宝石插槽」" + (v >= 0 ? "+" : "") + v + " 孔";
+                }
+                return "「神化宝石插槽」设为 " + ApotheosisRuleData.clampSockets(v) + " 孔";
+            }
             String nbtLabel = VaeModMeta.getNbtDisplayName(a.adapterId, a.nbtPropertyKey);
             var def = com.vae.compat.CompatManager.getInstance().findPropertyDef(a.adapterId, a.nbtPropertyKey);
             if (def != null && def.valueType() == com.vae.compat.NbtPropertyDef.ValueType.BOOLEAN) {
@@ -712,6 +723,12 @@ final class RuleLedgerPanel {
                 if (IronsSpellbooksCompatAdapter.ADAPTER_ID.equals(nr.adapterId)
                         && IronsSpellbooksCompatAdapter.PROP_SPELL_BINDINGS.equals(nr.propertyKey)) {
                     parts.add(formatSpellRuleSummary(nr.stringValue));
+                } else if (ApotheosisCompatAdapter.ADAPTER_ID.equals(nr.adapterId)
+                        && ApotheosisCompatAdapter.PROP_SOCKETS.equals(nr.propertyKey)) {
+                    int v = (int) Math.round(nr.numericValue);
+                    parts.add("ADD".equalsIgnoreCase(nr.mode)
+                            ? "神化插槽" + (v >= 0 ? "+" : "") + v + "孔"
+                            : "神化" + ApotheosisRuleData.clampSockets(v) + "孔");
                 } else {
                     parts.add(VaeModMeta.getNbtDisplayName(nr.adapterId, nr.propertyKey));
                 }
@@ -743,11 +760,32 @@ final class RuleLedgerPanel {
             } else if (IronsSpellbooksCompatAdapter.ADAPTER_ID.equals(nr.adapterId)
                     && IronsSpellbooksCompatAdapter.PROP_SPELL_BINDINGS.equals(nr.propertyKey)) {
                 parts.add(formatSpellRuleSummary(nr.stringValue));
+            } else if (ApotheosisCompatAdapter.ADAPTER_ID.equals(nr.adapterId)) {
+                parts.add(formatApothRuleSummary(nr));
             } else {
                 parts.add(VaeModMeta.getNbtDisplayName(nr.adapterId, nr.propertyKey));
             }
         }
         return parts.isEmpty() ? "空模板" : String.join(" · ", parts);
+    }
+
+    private static String formatApothRuleSummary(NbtPropertyRule nr) {
+        if (ApotheosisCompatAdapter.PROP_SOCKETS.equals(nr.propertyKey)) {
+            int v = (int) Math.round(nr.numericValue);
+            return "ADD".equalsIgnoreCase(nr.mode)
+                    ? "神化插槽" + (v >= 0 ? "+" : "") + v + "孔"
+                    : "神化" + ApotheosisRuleData.clampSockets(v) + "孔";
+        }
+        ApotheosisRuleData d = ApotheosisRuleData.fromJson(nr.stringValue);
+        if (d == null) return "神化配置";
+        if (d.gemItemMode) {
+            return "宝石: " + ApotheosisBridge.getGemDisplayName(d.gemItemId, d.rarityId);
+        }
+        List<String> bits = new ArrayList<>();
+        if (!d.rarityId.isEmpty()) bits.add(ApotheosisBridge.getRarityDisplayName(d.rarityId));
+        if (!d.affixes.isEmpty()) bits.add(d.affixes.size() + "词条");
+        if (!d.gems.isEmpty()) bits.add(d.gems.size() + "宝石");
+        return bits.isEmpty() ? "清空神化" : "神化: " + String.join("·", bits);
     }
 
     private static String formatEnchantRuleSummary(String json) {

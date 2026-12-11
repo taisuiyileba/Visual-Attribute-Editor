@@ -31,7 +31,7 @@ public final class VaeConfig {
             builder.push("general");
             useGlobalConfigStorage = builder
                     .comment("If true, rules are stored globally in config/vae/rules.json (shared across worlds, ideal for modpacks). If false, stored per-world in <world>/serverconfig/vae/rules.json.")
-                    .define("useGlobalConfigStorage", false);
+                    .define("useGlobalConfigStorage", true);
             allowSingleplayerWithoutCheats = builder
                     .comment("Allow editing attributes in singleplayer worlds even when cheats are disabled (true = beginner-friendly default).")
                     .define("allowSingleplayerWithoutCheats", true);
@@ -54,7 +54,6 @@ public final class VaeConfig {
     public static class Client {
         public final ForgeConfigSpec.BooleanValue defaultAdvancedMode;
         public final ForgeConfigSpec.BooleanValue preferInstanceModeOnHeldHotkey;
-        public final ForgeConfigSpec.BooleanValue showModifiedBadgeInTooltip;
         public final ForgeConfigSpec.BooleanValue useSmoothFont;
         public final ForgeConfigSpec.ConfigValue<String> uiScaleMode;
 
@@ -64,11 +63,8 @@ public final class VaeConfig {
                     .comment("Start editor in Advanced Mode (shows raw Registry IDs, Operation enums, and custom UUIDs). False = Beginner-friendly Simple Mode.")
                     .define("defaultAdvancedMode", false);
             preferInstanceModeOnHeldHotkey = builder
-                    .comment("When opening Quick Edit via held-item hotkey (K), default to Single Instance mode instead of Global Rule mode.")
+                    .comment("When opening the editor via held-item hotkey (K), default to Single Instance mode instead of Global Rule mode.")
                     .define("preferInstanceModeOnHeldHotkey", false);
-            showModifiedBadgeInTooltip = builder
-                    .comment("Show a subtle badge line in item tooltips when an item is enhanced by Visual Attribute Editor.")
-                    .define("showModifiedBadgeInTooltip", true);
             useSmoothFont = builder
                     .comment("Use linear filtering for glyphs rendered from the installed Microsoft YaHei font.")
                     .define("useSmoothFont", true);

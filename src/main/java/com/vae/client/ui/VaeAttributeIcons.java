@@ -2,6 +2,7 @@ package com.vae.client.ui;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.vae.compat.VanillaNbtCompatAdapter;
+import com.vae.compat.apotheosis.ApotheosisCompatAdapter;
 import com.vae.compat.irons.IronsSpellbooksCompatAdapter;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.resources.ResourceLocation;
@@ -125,6 +126,10 @@ final class VaeAttributeIcons {
         putNbtItem(VanillaNbtCompatAdapter.ADAPTER_ID, VanillaNbtCompatAdapter.PROP_UNBREAKABLE, Items.BEDROCK);
         putNbtItem(VanillaNbtCompatAdapter.ADAPTER_ID, VanillaNbtCompatAdapter.PROP_MAX_DAMAGE, Items.ANVIL);
         putNbtItem(IronsSpellbooksCompatAdapter.ADAPTER_ID, IronsSpellbooksCompatAdapter.PROP_MAX_SPELLS, Items.WRITABLE_BOOK);
+        if (!putNbtModItem(ApotheosisCompatAdapter.ADAPTER_ID, ApotheosisCompatAdapter.PROP_SOCKETS,
+                "apotheosis:sigil_of_socketing", "apotheosis:gem_dust")) {
+            putNbtItem(ApotheosisCompatAdapter.ADAPTER_ID, ApotheosisCompatAdapter.PROP_SOCKETS, Items.AMETHYST_SHARD);
+        }
     }
 
     private static boolean putAttrUnique(String attrId, String iconKey, IconSpec spec) {
@@ -168,6 +173,19 @@ final class VaeAttributeIcons {
         ResourceLocation key = ForgeRegistries.ITEMS.getKey(item);
         String iconKey = "item:" + (key != null ? key.toString() : item.getDescriptionId());
         return putNbtUnique(adapterId, propertyKey, iconKey, IconSpec.item(new ItemStack(item)));
+    }
+
+    private static boolean putNbtModItem(String adapterId, String propertyKey, String... candidateItemIds) {
+        if (ForgeRegistries.ITEMS == null) return false;
+        for (String idStr : candidateItemIds) {
+            ResourceLocation rl = ResourceLocation.tryParse(idStr);
+            if (rl == null) continue;
+            Item item = ForgeRegistries.ITEMS.getValue(rl);
+            if (item != null && item != Items.AIR) {
+                return putNbtItem(adapterId, propertyKey, item);
+            }
+        }
+        return false;
     }
 
     /** Draws the attribute's unique icon if one exists. Returns true if an icon was drawn. */

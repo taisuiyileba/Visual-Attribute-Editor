@@ -5,6 +5,8 @@ import com.vae.client.ClientRuleState;
 import com.vae.compat.CompatManager;
 import com.vae.compat.INbtCompatAdapter;
 import com.vae.compat.NbtPropertyDef;
+import com.vae.compat.apotheosis.ApotheosisCompatAdapter;
+import com.vae.compat.apotheosis.ApotheosisRuleData;
 import com.vae.compat.curios.CuriosBridge;
 import com.vae.compat.irons.IronsSpellbooksBridge;
 import com.vae.compat.irons.IronsSpellbooksCompatAdapter;
@@ -218,6 +220,11 @@ final class BatchStudioPanel {
             NbtPropertyDef bindDef = ironsAdapter.findPropertyDef(IronsSpellbooksCompatAdapter.PROP_SPELL_BINDINGS);
             if (bindDef != null) availableNbtDefs.add(bindDef);
         }
+        INbtCompatAdapter apothAdapter = CompatManager.getInstance().getAdapter(ApotheosisCompatAdapter.ADAPTER_ID);
+        if (apothAdapter != null && apothAdapter.isAvailable()) {
+            NbtPropertyDef sockDef = apothAdapter.findPropertyDef(ApotheosisCompatAdapter.PROP_SOCKETS);
+            if (sockDef != null) availableNbtDefs.add(sockDef);
+        }
         addCompatNbtShortcut("irons_spellbooks", "max_spells", "铁魔法 · 法术书最大槽位", 1, 15, 1, NbtPropertyDef.ValueType.INT);
     }
 
@@ -386,6 +393,12 @@ final class BatchStudioPanel {
                 && IronsSpellbooksCompatAdapter.PROP_SPELL_BINDINGS.equals(action.nbtPropertyKey);
     }
 
+    private boolean isApothSocketsNbtActive() {
+        return action.type == BatchAction.ActionType.SET_NBT_PROPERTY
+                && ApotheosisCompatAdapter.ADAPTER_ID.equals(action.adapterId)
+                && ApotheosisCompatAdapter.PROP_SOCKETS.equals(action.nbtPropertyKey);
+    }
+
     private SpellBindingRuleData ensureSpellBindingData() {
         SpellBindingRuleData data = SpellBindingRuleData.fromJson(action.stringValue);
         if (data == null || data.op == null
@@ -457,6 +470,13 @@ final class BatchStudioPanel {
         if (isNbtAction()) {
             if (isSpellBindingNbtActive()) {
                 return scope + " · " + formatSpellBindingSummary();
+            }
+            if (isApothSocketsNbtActive()) {
+                int v = (int) Math.round(action.value);
+                if ("ADD".equalsIgnoreCase(action.stringValue)) {
+                    return scope + " · 神化插槽 " + (v >= 0 ? "+" : "") + v + "孔";
+                }
+                return scope + " · 神化插槽 " + ApotheosisRuleData.clampSockets(v) + "孔";
             }
             String nbtLabel = VaeModMeta.getNbtDisplayName(action.adapterId, action.nbtPropertyKey);
             if (isBooleanNbtActive()) {
@@ -743,7 +763,8 @@ final class BatchStudioPanel {
             String nbtName = def != null ? def.zhName() : "选择耐久/特色属性";
             nbtBtnBox = new HitBox("nbt_pick", x, curY, innerW, 18);
             boolean nbtHov = inClip && VaeDrawHelper.hit(mx, localMy, x, curY, innerW, 18);
-            VaeDrawHelper.drawDropdownButton(gg, x, curY, innerW, 18, VaeIcon.SPARKLE, nbtName,
+            VaeIcon nbtIcon = isApothSocketsNbtActive() ? VaeIcon.GEM : VaeIcon.SPARKLE;
+            VaeDrawHelper.drawDropdownButton(gg, x, curY, innerW, 18, nbtIcon, nbtName,
                     VaeDrawHelper.ButtonTone.STONE, VaeTheme.TEXT_PRIMARY, nbtHov, true);
             hits.add(nbtBtnBox);
             if (def != null && nbtHov) tip.add(def.description());
@@ -823,6 +844,38 @@ final class BatchStudioPanel {
                 }
                 curY += 22;
             }
+        } else if (isApothSocketsNbtActive()) {
+            boolean isAddMode = "ADD".equalsIgnoreCase(action.stringValue);
+            // Mode switch: [设为固定 | 原基础上增减] + Numeric box + quick socket buttons
+            int segW = 104;
+            VaeDrawHelper.drawSegmentedWell(gg, x, curY, segW, 18);
+            boolean setHov = inClip && VaeDrawHelper.hit(mx, localMy, x + 2, curY + 2, 50, 14);
+            VaeDrawHelper.drawSegmentItem(gg, x + 2, curY + 2, 50, 14, null, "设为孔数",
+                    !isAddMode, VaeDrawHelper.ButtonTone.SELECTED, setHov, true);
+            hits.add(new HitBox("apoth_sock_set", x + 2, curY + 2, 50, 14));
+            boolean addHov = inClip && VaeDrawHelper.hit(mx, localMy, x + 52, curY + 2, 50, 14);
+            VaeDrawHelper.drawSegmentItem(gg, x + 52, curY + 2, 50, 14, null, "增减孔数",
+                    isAddMode, VaeDrawHelper.ButtonTone.SELECTED, addHov, true);
+            hits.add(new HitBox("apoth_sock_add", x + 52, curY + 2, 50, 14));
+
+            int valX = x + segW + 6;
+            int valW = 46;
+            placeAndRenderBox(valueInput, gg, valX, curY, valW, 18, y, y + h, mx, localMy, partialTick);
+            int px = valX + valW + 5;
+            int[] quickVals = isAddMode ? new int[]{1, 2, 3, -1} : new int[]{1, 2, 3, 4};
+            for (int qv : quickVals) {
+                String lbl = isAddMode ? ((qv > 0 ? "+" : "") + qv) : (qv + "孔");
+                int pw = VaeDrawHelper.textWidth(lbl) + 8;
+                if (px + pw > x + innerW) break;
+                boolean sel = Math.round(action.value) == qv;
+                addHitBtn(gg, mx, localMy, "apoth_sock_q:" + qv, px, curY, pw, 18, lbl,
+                        sel ? VaeDrawHelper.ButtonTone.SELECTED : VaeDrawHelper.ButtonTone.STONE,
+                        sel ? VaeTheme.BRASS_TEXT : VaeTheme.ACCENT_COPPER);
+                px += pw + 3;
+            }
+            curY += 22;
+            VaeDrawHelper.drawText(gg, "自动跳过非武器/护甲/工具物品，且保护已镶嵌宝石不被删减", x, curY + 1, VaeTheme.TEXT_MUTED);
+            curY += 14;
         } else if (isBooleanNbtActive()) {
             hideBox(valueInput);
             VaeDrawHelper.drawText(gg, "目标状态", x, curY + 4, VaeTheme.TEXT_SECONDARY);
@@ -1157,6 +1210,10 @@ final class BatchStudioPanel {
                         if (isSpellBindingNbtActive()) {
                             action.type = BatchAction.ActionType.SET_NBT_PROPERTY;
                             ensureSpellBindingData();
+                        } else if (isApothSocketsNbtActive()) {
+                            action.type = BatchAction.ActionType.SET_NBT_PROPERTY;
+                            action.stringValue = "SET";
+                            action.value = 3;
                         } else {
                             NbtPropertyDef d = currentNbtDef();
                             if (d != null && d.valueType() == NbtPropertyDef.ValueType.BOOLEAN) {
@@ -1302,6 +1359,29 @@ final class BatchStudioPanel {
             }
             if (hb.id.startsWith("mult:")) {
                 action.value = Double.parseDouble(hb.id.substring(5));
+                syncValueInput();
+                refreshAutoName();
+                markPreviewDirty(true);
+                return true;
+            }
+            if (hb.id.startsWith("apoth_sock_q:")) {
+                action.value = Integer.parseInt(hb.id.substring("apoth_sock_q:".length()));
+                syncValueInput();
+                refreshAutoName();
+                markPreviewDirty(true);
+                return true;
+            }
+            if ("apoth_sock_set".equals(hb.id)) {
+                action.stringValue = "SET";
+                action.value = ApotheosisRuleData.clampSockets((int) Math.round(Math.max(1, action.value)));
+                syncValueInput();
+                refreshAutoName();
+                markPreviewDirty(true);
+                return true;
+            }
+            if ("apoth_sock_add".equals(hb.id)) {
+                action.stringValue = "ADD";
+                if (action.value == 0) action.value = 1;
                 syncValueInput();
                 refreshAutoName();
                 markPreviewDirty(true);
